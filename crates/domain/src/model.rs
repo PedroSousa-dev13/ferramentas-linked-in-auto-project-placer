@@ -360,6 +360,40 @@ pub struct PublishReceipt {
     pub url: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AccountStatus {
+    Active,
+    Expired,
+    Disconnected,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkedInAccount {
+    pub id: Uuid,
+    pub display_name: String,
+    pub author_urn: String,
+    pub token_alias: String,
+    pub scopes: Vec<String>,
+    pub expires_at: Option<DateTime<Utc>>,
+    pub status: AccountStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublishJob {
+    pub id: Uuid,
+    pub draft_id: Uuid,
+    pub account_id: Uuid,
+    pub mode: crate::workflow::PublishMode,
+    pub visibility: crate::workflow::Visibility,
+    pub idempotency_key: String,
+    pub status: crate::workflow::PublishState,
+    pub attempts: u32,
+    pub browser_consent: bool,
+    pub receipt: Option<PublishReceipt>,
+    pub error: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

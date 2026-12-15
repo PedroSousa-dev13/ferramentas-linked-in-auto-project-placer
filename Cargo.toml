@@ -7,6 +7,7 @@ members = [
     "crates/git-index",
     "crates/llm",
     "crates/media",
+    "crates/publish",
     "crates/app",
 ]
 
@@ -23,12 +24,13 @@ storage = { path = "crates/storage" }
 git-index = { path = "crates/git-index" }
 llm = { path = "crates/llm" }
 media = { path = "crates/media" }
+publish = { path = "crates/publish" }
 
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
-uuid = { version = "1", features = ["v7", "serde"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 toml = "0.9"
 async-trait = "0.1"
@@ -39,6 +41,8 @@ regex = "1"
 tempfile = "3"
 reqwest = { version = "0.12", features = ["json"] }
 image = "0.25"
+base64 = "0.22"
+url = "2"
 wiremock = "0.6"
 sqlx = { version = "0.9", features = ["runtime-tokio", "sqlite", "chrono", "uuid"] }
 keyring = "4"

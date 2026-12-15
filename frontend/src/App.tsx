@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
 
 interface Project {
   id: string;
@@ -74,6 +75,25 @@ interface MediaAsset {
   approved: boolean;
 }
 
+interface LinkedInAccount {
+  id: string;
+  display_name: string;
+  author_urn: string;
+  token_alias: string;
+  scopes: string[];
+  status: string;
+}
+
+interface PublishJob {
+  id: string;
+  draft_id: string;
+  mode: string;
+  status: string;
+  receipt: { id: string; url: string | null } | null;
+  error: string | null;
+  created_at: string;
+}
+
 function refText(ref: Project["repo_ref"]): string {
   if (typeof ref === "string") return ref;
   return `Git: ${ref.Remote}`;
@@ -93,6 +113,20 @@ export default function App() {
   const [runCommand, setRunCommand] = useState("");
   const [captureUrl, setCaptureUrl] = useState("http://localhost:5173");
   const [viewport, setViewport] = useState("desktop");
+
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
+  const [apiVersion, setApiVersion] = useState("202512");
+  const [configured, setConfigured] = useState(false);
+  const [accounts, setAccounts] = useState<LinkedInAccount[]>([]);
+  const [selectedAccount, setSelectedAccount] = useState("");
+  const [preview, setPreview] = useState("");
+  const [publishMode, setPublishMode] = useState("api");
+  const [visibility, setVisibility] = useState("PUBLIC");
+  const [consent, setConsent] = useState(false);
+  const [manualUrl, setManualUrl] = useState("");
+  const [jobs, setJobs] = useState<PublishJob[]>([]);
+  const [authBusy, setAuthBusy] = useState(false);
 
   const [path, setPath] = useState("");
   const [name, setName] = useState("");
@@ -126,9 +160,32 @@ export default function App() {
     }
   }
 
+  async function refreshAccounts() {
+    try {
+      const list = await invoke<LinkedInAccount[]>("list_accounts");
+      setAccounts(list);
+      if (list.length > 0 && !selectedAccount) setSelectedAccount(list[0].id);
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  async function refreshJobs() {
+    try {
+      setJobs(await invoke<PublishJob[]>("list_publish_jobs"));
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
   useEffect(() => {
     refreshProjects();
     refreshProfiles();
+    refreshAccounts();
+    refreshJobs();
+    invoke<boolean>("linkedin_config_status")
+      .then(setConfigured)
+      .catch(() => setConfigured(false));
   }, []);
 
   useEffect(() => {
@@ -332,6 +389,73 @@ export default function App() {
       invoke<Draft>("reopen_draft", { draftId: draft.id }),
     );
     if (updated) showDraft(updated);
+  }
+
+  async function saveConfig() {
+    await run(() =>
+      invoke<void>("save_linkedin_app", {
+        clientId,
+        clientSecret,
+        apiVersion,
+      }),
+    );
+    setConfigured(true);
+    setClientSecret("");
+  }
+
+  async function connectLinkedIn() {
+    setAuthBusy(true);
+    setError(null);
+    try {
+      const url = await invoke<string>("begin_linkedin_auth");
+      await openUrl(url);
+      const account = await invoke<LinkedInAccount>("complete_linkedin_auth");
+      setSelectedAccount(account.id);
+      await refreshAccounts();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function showPreview() {
+    if (!draft) return;
+    const text = await run(() => invoke<string>("dry_run", { draftId: draft.id }));
+    if (text) setPreview(text);
+  }
+
+  async function publishNow() {
+    if (!draft || !selectedAccount) return;
+    const job = await run(() =>
+      invoke<PublishJob>("publish_draft", {
+        draftId: draft.id,
+        accountId: selectedAccount,
+        mode: publishMode,
+        visibility,
+        browserConsent: consent,
+      }),
+    );
+    if (!job) return;
+    if (job.mode === "browser" && job.status === "pending") {
+      await openUrl("https://www.linkedin.com/feed/");
+      setError("Modo manual: publica o texto no LinkedIn e regista o link abaixo.");
+    } else if (job.mode === "dry_run" && job.status === "pending") {
+      setError("Dry-run concluído: nada foi publicado.");
+    }
+    await refreshJobs();
+  }
+
+  async function markManual() {
+    const pending = jobs.find((job) => job.mode === "browser" && job.status === "pending");
+    if (!pending || !manualUrl.trim()) return;
+    const updated = await run(() =>
+      invoke<PublishJob>("mark_manual_published", { jobId: pending.id, url: manualUrl }),
+    );
+    if (updated) {
+      setManualUrl("");
+      await refreshJobs();
+    }
   }
 
   return (
@@ -657,6 +781,135 @@ export default function App() {
           </div>
         </section>
       )}
+
+      <section style={{ border: "1px solid #ccc", padding: 16, marginTop: 24 }}>
+        <h2>Publicação no LinkedIn</h2>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <input
+            value={clientId}
+            onChange={(e) => setClientId(e.target.value)}
+            placeholder="Client ID da app LinkedIn"
+            style={{ minWidth: 220 }}
+          />
+          <input
+            value={clientSecret}
+            onChange={(e) => setClientSecret(e.target.value)}
+            placeholder="Client secret"
+            type="password"
+            style={{ minWidth: 180 }}
+          />
+          <input
+            value={apiVersion}
+            onChange={(e) => setApiVersion(e.target.value)}
+            placeholder="YYYYMM"
+            style={{ width: 100 }}
+          />
+          <button onClick={saveConfig} disabled={busy || !clientId || !clientSecret}>
+            Guardar config
+          </button>
+        </div>
+        <p>
+          Configuração {configured ? "guardada" : "por fazer"} · o segredo fica no cofre do Windows.
+        </p>
+        <button onClick={connectLinkedIn} disabled={!configured || authBusy || busy}>
+          {authBusy ? "A aguardar autorização no browser…" : "Ligar conta LinkedIn"}
+        </button>
+        {accounts.length > 0 && (
+          <p>
+            Contas: {accounts.map((a) => `${a.display_name} (${a.status})`).join(" · ")}
+          </p>
+        )}
+
+        {draft && (
+          <div style={{ marginTop: 16, borderTop: "1px solid #eee", paddingTop: 16 }}>
+            <h3>Pré-publicação</h3>
+            <button onClick={showPreview} disabled={busy}>
+              Pré-visualizar
+            </button>
+            {preview && (
+              <textarea
+                readOnly
+                value={preview}
+                rows={10}
+                style={{ width: "100%", marginTop: 8, padding: 8 }}
+              />
+            )}
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+              <select
+                value={selectedAccount}
+                onChange={(e) => setSelectedAccount(e.target.value)}
+                disabled={accounts.length === 0}
+              >
+                {accounts.length === 0 && <option>Sem conta ligada</option>}
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.display_name}
+                  </option>
+                ))}
+              </select>
+              <select value={publishMode} onChange={(e) => setPublishMode(e.target.value)}>
+                <option value="api">Posts API</option>
+                <option value="legacy_api">ugcPosts legado</option>
+                <option value="browser">Browser (manual, opt-in)</option>
+                <option value="dry_run">Dry-run</option>
+              </select>
+              <select value={visibility} onChange={(e) => setVisibility(e.target.value)}>
+                <option value="PUBLIC">Público</option>
+                <option value="CONNECTIONS">Conexões</option>
+              </select>
+              <label style={{ fontSize: 13 }}>
+                <input
+                  type="checkbox"
+                  checked={consent}
+                  onChange={(e) => setConsent(e.target.checked)}
+                />{" "}
+                Autorizo o modo browser (G5)
+              </label>
+              <button
+                onClick={publishNow}
+                disabled={busy || draft.status !== "Aprovado" || !selectedAccount}
+              >
+                Publicar
+              </button>
+            </div>
+            {draft.status !== "Aprovado" && (
+              <p style={{ color: "#8a6d00" }}>
+                Aprova o rascunho na secção acima antes de publicar.
+              </p>
+            )}
+          </div>
+        )}
+
+        {jobs.some((job) => job.mode === "browser" && job.status === "pending") && (
+          <div style={{ marginTop: 12, padding: 12, background: "#fff8e1" }}>
+            <p>Publica o texto no LinkedIn e regista aqui o link do post:</p>
+            <input
+              value={manualUrl}
+              onChange={(e) => setManualUrl(e.target.value)}
+              placeholder="https://www.linkedin.com/feed/update/..."
+              style={{ width: "100%" }}
+            />
+            <button style={{ marginTop: 8 }} onClick={markManual} disabled={!manualUrl}>
+              Registar publicação manual
+            </button>
+          </div>
+        )}
+
+        {jobs.length > 0 && (
+          <div style={{ marginTop: 16 }}>
+            <h3>Histórico</h3>
+            <ul style={{ fontSize: 13 }}>
+              {jobs.map((job) => (
+                <li key={job.id}>
+                  {job.mode} — <code>{job.status}</code>{" "}
+                  {job.receipt?.url && <a href={job.receipt.url}>ver post</a>}
+                  {job.error && <span style={{ color: "crimson" }}> {job.error}</span>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </section>
     </main>
   );
 }

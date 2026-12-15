@@ -27,6 +27,10 @@ pub struct Settings {
     pub capture_timeout_secs: u64,
     /// api | legacy_api | browser | dry_run
     pub preferred_publish_mode: String,
+    /// Client ID da app LinkedIn criada pelo utilizador. O segredo vai ao keyring.
+    pub linkedin_client_id: String,
+    /// Versão da API enviada no header `Linkedin-Version` (formato YYYYMM).
+    pub linkedin_api_version: String,
 }
 
 impl Default for Settings {
@@ -39,6 +43,8 @@ impl Default for Settings {
             max_context_bytes: 5_000_000,
             capture_timeout_secs: 60,
             preferred_publish_mode: "api".to_owned(),
+            linkedin_client_id: String::new(),
+            linkedin_api_version: "202512".to_owned(),
         }
     }
 }

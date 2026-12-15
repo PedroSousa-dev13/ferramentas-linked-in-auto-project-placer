@@ -1,13 +1,16 @@
 //! Tauri app: comandos tipados, sem shell/fs expostos ao frontend.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use chrono::Utc;
 use config::Settings;
 use domain::{
-    CaptureRequest, Draft, DraftEvent, DraftState, Generation, InclusionPlan, LlmProfile,
-    LlmProvider, MediaAsset, MediaCapture, MediaKind, PostDraft, Project, ProjectIndexer,
-    ProviderKind, RepoReference, SecretStore, Snapshot, Viewport, new_id, validate_for_review,
+    AccountStatus, CaptureRequest, Draft, DraftEvent, DraftState, Generation, InclusionPlan,
+    LinkedInAccount, LlmProfile, LlmProvider, MediaAsset, MediaCapture, MediaKind, PostDraft,
+    Project, ProjectIndexer, ProviderKind, PublishJob, PublishMode, PublishRequest, PublishState,
+    Publisher, RepoReference, SecretStore, Snapshot, Viewport, Visibility, confirm_publication,
+    new_id, validate_for_review,
 };
 use git_index::GitIndexer;
 use llm::{
@@ -15,9 +18,13 @@ use llm::{
     TEMPLATE_VERSION, build_request, estimate_cost,
 };
 use media::{ScreenshotCapture, process_image};
+use publish::{
+    LinkedInClient, LinkedInPublisher, PendingAuth, authorization_url, begin_listener,
+    exchange_code, fetch_profile, random_token,
+};
 use storage::{
-    GenerationRepo, KeyringSecretStore, LlmProfileRepo, MediaRepo, SqliteProjectRepo,
-    SqliteSnapshotRepo,
+    AccountRepo, GenerationRepo, KeyringSecretStore, LlmProfileRepo, MediaRepo, PublishRepo,
+    SqliteProjectRepo, SqliteSnapshotRepo,
 };
 use tauri::{Manager, State};
 use uuid::Uuid;
@@ -28,9 +35,12 @@ struct AppState {
     profiles: LlmProfileRepo,
     generations: GenerationRepo,
     media: MediaRepo,
+    accounts: AccountRepo,
+    jobs: PublishRepo,
     capture: ScreenshotCapture,
     secrets: KeyringSecretStore,
-    settings: Settings,
+    settings: Mutex<Settings>,
+    pending_auth: Mutex<Option<PendingAuth>>,
     data_dir: PathBuf,
 }
 
@@ -660,8 +670,306 @@ async fn stop_capture(state: State<'_, AppState>) -> Result<bool, String> {
 }
 
 #[tauri::command]
+async fn save_linkedin_app(
+    client_id: String,
+    client_secret: String,
+    api_version: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    if client_id.trim().is_empty() || client_secret.trim().is_empty() {
+        return Err("client_id e client_secret são obrigatórios".into());
+    }
+    let path = state.data_dir.join("config.toml");
+    {
+        let mut settings = state.settings.lock().unwrap();
+        settings.linkedin_client_id = client_id.trim().to_owned();
+        settings.linkedin_api_version = api_version.trim().to_owned();
+        settings.save(&path).map_err(|e| e.to_string())?;
+    }
+    state
+        .secrets
+        .put("linkedin-client-secret", client_secret.trim())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn linkedin_config_status(state: State<'_, AppState>) -> bool {
+    !state.settings.lock().unwrap().linkedin_client_id.is_empty()
+}
+
+#[tauri::command]
+async fn begin_linkedin_auth(state: State<'_, AppState>) -> Result<String, String> {
+    let (client_id, api_version) = {
+        let settings = state.settings.lock().unwrap();
+        (
+            settings.linkedin_client_id.clone(),
+            settings.linkedin_api_version.clone(),
+        )
+    };
+    if client_id.is_empty() {
+        return Err("configura primeiro o client_id do LinkedIn".into());
+    }
+    let _ = api_version;
+
+    let (redirect_uri, receiver) = begin_listener().await.map_err(|e| e.to_string())?;
+    let verifier = random_token();
+    let state_value = random_token();
+    let url = authorization_url(&client_id, &redirect_uri, &verifier, &state_value);
+    *state.pending_auth.lock().unwrap() = Some(PendingAuth {
+        verifier,
+        state: state_value,
+        redirect_uri,
+        receiver,
+    });
+    Ok(url)
+}
+
+#[tauri::command]
+async fn complete_linkedin_auth(state: State<'_, AppState>) -> Result<LinkedInAccount, String> {
+    let pending = state
+        .pending_auth
+        .lock()
+        .unwrap()
+        .take()
+        .ok_or_else(|| "não há autorização pendente".to_string())?;
+    let code = tokio::time::timeout(std::time::Duration::from_secs(180), pending.receiver)
+        .await
+        .map_err(|_| "a autorização demorou demais".to_string())?
+        .map_err(|_| "callback cancelado".to_string())?
+        .map_err(|e| e.to_string())?;
+
+    let client_id = state.settings.lock().unwrap().linkedin_client_id.clone();
+    let secret = state
+        .secrets
+        .get("linkedin-client-secret")
+        .await
+        .map_err(|e| e.to_string())?;
+    let token = exchange_code(
+        &client_id,
+        &secret,
+        &code,
+        &pending.verifier,
+        &pending.redirect_uri,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let (display_name, author_urn) = fetch_profile(&token.access_token)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let id = new_id();
+    let token_alias = format!("linkedin-token-{id}");
+    state
+        .secrets
+        .put(&token_alias, &token.access_token)
+        .await
+        .map_err(|e| e.to_string())?;
+    let account = LinkedInAccount {
+        id,
+        display_name,
+        author_urn,
+        token_alias,
+        scopes: token
+            .scope
+            .unwrap_or_else(|| "w_member_social".to_owned())
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect(),
+        expires_at: None,
+        status: AccountStatus::Active,
+    };
+    state
+        .accounts
+        .upsert(&account)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(account)
+}
+
+#[tauri::command]
+async fn list_accounts(state: State<'_, AppState>) -> Result<Vec<LinkedInAccount>, String> {
+    ensure_ready(&state).await?;
+    state.accounts.list().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn dry_run(draft_id: String, state: State<'_, AppState>) -> Result<String, String> {
+    ensure_ready(&state).await?;
+    let id = Uuid::parse_str(&draft_id).map_err(|e| e.to_string())?;
+    let (draft, media, repo_ref, path, _) = draft_context(&state, &id).await?;
+    let reference = repo_ref.as_post_text(&path).unwrap_or_default();
+    let refs: Vec<String> = media
+        .iter()
+        .filter(|m| m.approved)
+        .map(|m| format!("[{}] {}", m.alt_text, Path::new(&m.stored_path).display()))
+        .collect();
+    Ok(format!(
+        "=== PRÉ-VISUALIZAÇÃO (não publicado) ===\n\n{}\n\n{}\n\n{}\n\nReferência: {}\nImagens aprovadas:\n{}\n\nModo: PREVIEW",
+        draft.post.hook,
+        draft.post.body,
+        draft.post.hashtags.join(" "),
+        if reference.is_empty() {
+            "—"
+        } else {
+            reference.as_str()
+        },
+        if refs.is_empty() {
+            "nenhuma".to_owned()
+        } else {
+            refs.join("\n")
+        }
+    ))
+}
+
+#[tauri::command]
+async fn publish_draft(
+    draft_id: String,
+    account_id: String,
+    mode: String,
+    visibility: String,
+    browser_consent: bool,
+    state: State<'_, AppState>,
+) -> Result<PublishJob, String> {
+    ensure_ready(&state).await?;
+    let draft_id = Uuid::parse_str(&draft_id).map_err(|e| e.to_string())?;
+    let account_id = Uuid::parse_str(&account_id).map_err(|e| e.to_string())?;
+    let publish_mode = match mode.as_str() {
+        "legacy_api" => PublishMode::LegacyApi,
+        "browser" => PublishMode::Browser,
+        "dry_run" => PublishMode::DryRun,
+        _ => PublishMode::Api,
+    };
+    let vis = if visibility == "CONNECTIONS" {
+        Visibility::Connections
+    } else {
+        Visibility::Public
+    };
+
+    let (draft, media, _, _, _) = draft_context(&state, &draft_id).await?;
+    confirm_publication(draft.status, publish_mode, browser_consent).map_err(|e| e.to_string())?;
+    if state
+        .jobs
+        .succeeded_for_draft(&draft_id)
+        .await
+        .map_err(|e| e.to_string())?
+        .is_some()
+    {
+        return Err("este rascunho já foi publicado; não publiques outra vez".into());
+    }
+    let account = state
+        .accounts
+        .get(&account_id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "conta não encontrada".to_string())?;
+
+    let text = format!(
+        "{}\n\n{}\n\n{}",
+        draft.post.hook,
+        draft.post.body,
+        draft.post.hashtags.join(" ")
+    );
+    if text.chars().count() > 3_000 {
+        return Err("o post ultrapassa 3000 caracteres do LinkedIn".into());
+    }
+    let approved: Vec<&MediaAsset> = media.iter().filter(|m| m.approved).collect();
+    if approved.is_empty() {
+        return Err("é necessária pelo menos uma imagem aprovada".into());
+    }
+
+    let mut job = PublishJob {
+        id: new_id(),
+        draft_id,
+        account_id,
+        mode: publish_mode,
+        visibility: vis,
+        idempotency_key: Uuid::now_v7().to_string(),
+        status: PublishState::Running,
+        attempts: 1,
+        browser_consent,
+        receipt: None,
+        error: None,
+        created_at: Utc::now(),
+    };
+    state.jobs.create(&job).await.map_err(|e| e.to_string())?;
+
+    if publish_mode == PublishMode::Browser || publish_mode == PublishMode::DryRun {
+        job.status = PublishState::Pending;
+        state.jobs.update(&job).await.map_err(|e| e.to_string())?;
+        return Ok(job);
+    }
+
+    let token = state
+        .secrets
+        .get(&account.token_alias)
+        .await
+        .map_err(|e| e.to_string())?;
+    let api_version = state.settings.lock().unwrap().linkedin_api_version.clone();
+    let publisher = LinkedInPublisher::new(
+        LinkedInClient::new(token, api_version),
+        account.author_urn.clone(),
+        publish_mode == PublishMode::LegacyApi,
+    );
+    let request = PublishRequest {
+        author_urn: account.author_urn,
+        text,
+        media_paths: approved.iter().map(|m| m.stored_path.clone()).collect(),
+        media_alt: approved.iter().map(|m| m.alt_text.clone()).collect(),
+        visibility: vis,
+    };
+
+    match publisher.publish(request).await {
+        Ok(receipt) => {
+            job.status = PublishState::Succeeded;
+            job.receipt = Some(receipt);
+        }
+        Err(error) => {
+            job.status = PublishState::Failed;
+            job.error = Some(error.to_string());
+            let _ = state.jobs.update(&job).await;
+            return Err(error.to_string());
+        }
+    }
+    state.jobs.update(&job).await.map_err(|e| e.to_string())?;
+    Ok(job)
+}
+
+#[tauri::command]
+async fn mark_manual_published(
+    job_id: String,
+    url: String,
+    state: State<'_, AppState>,
+) -> Result<PublishJob, String> {
+    ensure_ready(&state).await?;
+    let id = Uuid::parse_str(&job_id).map_err(|e| e.to_string())?;
+    let mut job = state
+        .jobs
+        .get(&id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "job não encontrado".to_string())?;
+    if job.mode != PublishMode::Browser {
+        return Err("este job não é manual".into());
+    }
+    job.status = PublishState::Succeeded;
+    job.receipt = Some(domain::PublishReceipt {
+        id: "manual".to_owned(),
+        url: Some(url),
+    });
+    state.jobs.update(&job).await.map_err(|e| e.to_string())?;
+    Ok(job)
+}
+
+#[tauri::command]
+async fn list_publish_jobs(state: State<'_, AppState>) -> Result<Vec<PublishJob>, String> {
+    ensure_ready(&state).await?;
+    state.jobs.list_recent(20).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn get_settings(state: State<'_, AppState>) -> Settings {
-    state.settings.clone()
+    state.settings.lock().unwrap().clone()
 }
 
 #[tauri::command]
@@ -672,6 +980,7 @@ fn data_dir(state: State<'_, AppState>) -> String {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -683,11 +992,14 @@ fn main() {
                 snapshots: SqliteSnapshotRepo::from_pool(pool.clone()),
                 profiles: LlmProfileRepo::from_pool(pool.clone()),
                 generations: GenerationRepo::from_pool(pool.clone()),
-                media: MediaRepo::from_pool(pool),
+                media: MediaRepo::from_pool(pool.clone()),
+                accounts: AccountRepo::from_pool(pool.clone()),
+                jobs: PublishRepo::from_pool(pool),
                 capture: ScreenshotCapture::new(dir.clone()),
                 repo,
                 secrets: KeyringSecretStore,
-                settings,
+                settings: Mutex::new(settings),
+                pending_auth: Mutex::new(None),
                 data_dir: dir,
             });
             Ok(())
@@ -713,6 +1025,15 @@ fn main() {
             update_media,
             delete_media,
             stop_capture,
+            save_linkedin_app,
+            linkedin_config_status,
+            begin_linkedin_auth,
+            complete_linkedin_auth,
+            list_accounts,
+            dry_run,
+            publish_draft,
+            mark_manual_published,
+            list_publish_jobs,
             get_settings,
             data_dir
         ])

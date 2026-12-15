@@ -26,6 +26,7 @@ pub struct PublishRequest {
     pub author_urn: String,
     pub text: String,
     pub media_paths: Vec<String>,
+    pub media_alt: Vec<String>,
     pub visibility: Visibility,
 }
 
