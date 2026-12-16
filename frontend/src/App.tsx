@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Nav } from "./components/Nav";
 import { navigate, useHashRoute } from "./lib/router";
 import Home from "./pages/Home";
+import { Projects } from "./pages/Projects";
 import { Setup } from "./pages/Setup";
 
 function Placeholder({ route }: { route: string }) {
@@ -66,7 +67,11 @@ export default function App() {
             }}
           />
         ) : route === "#/" ? (
+          <Projects />
+        ) : route === "#/legado" ? (
           <Home />
+        ) : route.startsWith("#/post/") ? (
+          <Placeholder route={route} />
         ) : (
           <Placeholder route={route} />
         )}
