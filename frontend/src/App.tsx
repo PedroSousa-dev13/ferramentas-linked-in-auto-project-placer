@@ -4,7 +4,6 @@ import { Nav } from "./components/Nav";
 import { navigate, useHashRoute } from "./lib/router";
 import { Config } from "./pages/Config";
 import { History } from "./pages/History";
-import Home from "./pages/Home";
 import { Post } from "./pages/Post";
 import { Projects } from "./pages/Projects";
 import { Setup } from "./pages/Setup";
@@ -71,8 +70,6 @@ export default function App() {
           />
         ) : route === "#/" ? (
           <Projects />
-        ) : route === "#/legado" ? (
-          <Home />
         ) : route === "#/config" ? (
           <Config />
         ) : route === "#/historico" ? (

@@ -161,12 +161,6 @@ export function Projects() {
           </ul>
         )}
       </div>
-
-      <p className="muted" style={{ fontSize: 13 }}>
-        <a href="#/legado" onClick={(e) => { e.preventDefault(); navigate("#/legado"); }}>
-          UI antiga (em transição — remove na fatia e)
-        </a>
-      </p>
     </div>
   );
 }
