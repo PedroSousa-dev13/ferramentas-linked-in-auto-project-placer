@@ -985,7 +985,12 @@ fn main() {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let db_path = dir.join("app.db");
-            let repo = SqliteProjectRepo::connect_lazy(&db_path.to_string_lossy())?;
+            // sqlx 0.9 spawns pool maintenance on creation and requires a current
+            // Tokio context; the setup callback runs on the main thread, so enter
+            // the Tauri runtime explicitly.
+            let repo = tauri::async_runtime::block_on(async {
+                SqliteProjectRepo::connect_lazy(&db_path.to_string_lossy())
+            })?;
             let pool = repo.pool();
             let settings = Settings::load(&dir.join("config.toml"))?;
             app.manage(AppState {
