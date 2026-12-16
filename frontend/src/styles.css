@@ -1,0 +1,401 @@
+/* Design system — portado do projeto Stackd para CSS puro (ADR-016).
+   Tokens em :root; componentes base abaixo. Sem framework. */
+
+:root {
+  /* Marca */
+  --color-brand: #0a66c2; /* azul LinkedIn: botões primários, links, destaques */
+  --color-brand-2: #084d92; /* hover / premido */
+  --color-brand-soft: #d9e8f7; /* fills suaves, chips */
+
+  /* Neutros (do Stackd) */
+  --color-cream: #fdf8e9; /* página */
+  --color-bun: #f5ecd3; /* cartões, poços */
+  --color-bun-2: #ebdfbe; /* hover de cartão, bordas em cream */
+  --color-ink: #0b0b0b; /* nav, texto, cartões escuros */
+  --color-ink-2: #242019;
+  --color-muted: #5b5245; /* texto secundário (AA em cream) */
+  --color-on-ink-muted: #cfc6b3;
+  --color-line: #e3d7b8;
+
+  /* Estados */
+  --color-success: #2f6b2c;
+  --color-success-soft: #dcebc9;
+  --color-warning: #8a6d00;
+  --color-warning-soft: #fff3d1;
+  --color-danger: #c11117;
+  --color-danger-soft: #fbe3e3;
+
+  /* Forma */
+  --radius-sm: 12px; /* botões, inputs, chips */
+  --radius-md: 18px; /* cartões, nav */
+  --radius-lg: 26px; /* painéis, diálogos */
+
+  --shadow-hard: 4px 4px 0 var(--color-ink);
+  --shadow-hard-sm: 2px 2px 0 var(--color-ink);
+  --shadow-card: 0 1px 2px rgb(11 11 11 / 0.06), 0 14px 30px -16px rgb(11 11 11 / 0.35);
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-fast: 140ms;
+  --duration-base: 260ms;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--color-cream);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+h1,
+h2,
+h3 {
+  line-height: 1.2;
+  margin: 0 0 0.5em;
+}
+
+a {
+  color: var(--color-brand);
+}
+
+code {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 0.92em;
+  background: var(--color-bun);
+  border-radius: 6px;
+  padding: 1px 5px;
+}
+
+/* ---------- Layout ---------- */
+
+.page {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 110px 24px 64px; /* espaço para a nav fixa */
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  z-index: 80;
+  background: var(--color-ink);
+  color: var(--color-cream);
+  padding: 10px 16px;
+  border-radius: var(--radius-sm);
+}
+
+.skip-link:focus {
+  left: 12px;
+  top: 12px;
+}
+
+/* ---------- Nav ---------- */
+
+.topnav {
+  position: fixed;
+  inset: 12px 12px auto;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: 1392px;
+  margin: 0 auto;
+  height: 64px;
+  padding: 0 20px;
+  background: var(--color-ink);
+  color: var(--color-cream);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+}
+
+.topnav .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-cream);
+  font-weight: 800;
+  font-size: 19px;
+  letter-spacing: -0.02em;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.topnav .brand .dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  background: var(--color-brand);
+}
+
+.topnav nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.topnav nav a {
+  display: inline-flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  color: var(--color-on-ink-muted);
+  font-weight: 600;
+  font-size: 14px;
+  text-decoration: none;
+  transition: background var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+.topnav nav a:hover {
+  background: rgb(255 255 255 / 0.1);
+  color: var(--color-cream);
+}
+
+.topnav nav a[aria-current="page"] {
+  background: var(--color-brand);
+  color: #fff;
+}
+
+/* ---------- Botões ---------- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 18px;
+  border: 2px solid var(--color-ink);
+  border-radius: var(--radius-sm);
+  background: var(--color-brand);
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: var(--shadow-hard-sm);
+  transition: transform var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out),
+    background var(--duration-fast) var(--ease-out);
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--color-brand-2);
+}
+
+.btn:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: none;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.btn.secondary {
+  background: var(--color-cream);
+  color: var(--color-ink);
+}
+
+.btn.secondary:hover:not(:disabled) {
+  background: var(--color-bun);
+}
+
+.btn.ghost {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--color-brand);
+}
+
+.btn.ghost:hover:not(:disabled) {
+  background: var(--color-brand-soft);
+}
+
+.btn.small {
+  height: 34px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+/* ---------- Formulários ---------- */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.input,
+select.input,
+textarea.input {
+  height: 42px;
+  padding: 0 12px;
+  border: 2px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  color: var(--color-ink);
+  font: inherit;
+  transition: border-color var(--duration-fast) var(--ease-out);
+}
+
+textarea.input {
+  height: auto;
+  padding: 10px 12px;
+  resize: vertical;
+}
+
+.input:focus {
+  outline: none;
+  border-color: var(--color-brand);
+}
+
+.form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}
+
+.form-row .field {
+  flex: 1 1 180px;
+}
+
+/* ---------- Cartões e estados ---------- */
+
+.card {
+  background: #fff;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  padding: 20px;
+  margin-bottom: 20px;
+  box-shadow: var(--shadow-card);
+}
+
+.card h2 {
+  font-size: 18px;
+}
+
+.card h3 {
+  font-size: 15px;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.badge.ok {
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.badge.warn {
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+}
+
+.badge.err {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.banner {
+  border-radius: var(--radius-sm);
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  font-weight: 600;
+}
+
+.banner.err {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.banner.info {
+  background: var(--color-brand-soft);
+  color: var(--color-brand-2);
+}
+
+/* ---------- Checklist ---------- */
+
+.checklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.checklist li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bun);
+  font-size: 14px;
+}
+
+.checklist li .mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  font-size: 13px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.checklist li.done .mark {
+  background: var(--color-success);
+  color: #fff;
+}
+
+.checklist li.pending .mark {
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+}
+
+/* ---------- Setup ---------- */
+
+.setup-hero {
+  margin-bottom: 28px;
+}
+
+.setup-hero h1 {
+  font-size: 34px;
+  letter-spacing: -0.03em;
+}
+
+.setup-hero p {
+  color: var(--color-muted);
+  max-width: 60ch;
+}
+
+.muted {
+  color: var(--color-muted);
+}
