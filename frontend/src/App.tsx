@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Nav } from "./components/Nav";
 import { navigate, useHashRoute } from "./lib/router";
+import { Config } from "./pages/Config";
+import { History } from "./pages/History";
 import Home from "./pages/Home";
 import { Post } from "./pages/Post";
 import { Projects } from "./pages/Projects";
@@ -71,6 +73,10 @@ export default function App() {
           <Projects />
         ) : route === "#/legado" ? (
           <Home />
+        ) : route === "#/config" ? (
+          <Config />
+        ) : route === "#/historico" ? (
+          <History />
         ) : route.startsWith("#/post/") ? (
           <Post projectId={route.slice("#/post/".length)} />
         ) : (
