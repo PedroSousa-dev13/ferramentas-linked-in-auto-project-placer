@@ -18,3 +18,4 @@ tempfile.workspace = true
 
 [dev-dependencies]
 image.workspace = true
+git-index.workspace = true
