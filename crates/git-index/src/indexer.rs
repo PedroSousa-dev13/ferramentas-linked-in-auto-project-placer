@@ -197,12 +197,21 @@ impl GitIndexer {
                 let scripts = content
                     .and_then(|c| serde_json::from_str::<serde_json::Value>(c).ok())
                     .and_then(|v| v.get("scripts").cloned());
+                // Sem dev/start/serve, "npm install" era um hint enganador (ADR-020):
+                // reflecte a realidade — o build se existir, ou nada.
                 let command = ["dev", "start", "serve"]
                     .into_iter()
                     .find(|key| scripts.as_ref().and_then(|s| s.get(*key)).is_some())
                     .map(|key| format!("npm run {key}"))
-                    .unwrap_or_else(|| "npm install".to_owned());
-                hints.insert(command);
+                    .or_else(|| {
+                        scripts
+                            .as_ref()
+                            .and_then(|s| s.get("build"))
+                            .map(|_| "npm run build".to_owned())
+                    });
+                if let Some(command) = command {
+                    hints.insert(command);
+                }
             }
             "pyproject.toml" => {
                 stack.insert("Python".into());
@@ -414,6 +423,41 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(a.hash, b.hash);
+    }
+
+    #[tokio::test]
+    async fn package_json_sem_servidor_nao_ganha_hint_npm_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            root,
+            "package.json",
+            r#"{"name":"extensao","scripts":{"lint":"eslint"}}"#,
+        );
+        init_repo(root);
+        let snap = GitIndexer::default()
+            .index(new_id(), root.to_str().unwrap())
+            .await
+            .unwrap();
+        assert!(!snap.run_hints.iter().any(|h| h == "npm install"));
+        assert!(snap.run_hints.is_empty(), "sem comando real, nenhum hint: {:?}", snap.run_hints);
+    }
+
+    #[tokio::test]
+    async fn package_json_so_com_build_sugere_o_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            root,
+            "package.json",
+            r#"{"name":"site","scripts":{"build":"vite build"}}"#,
+        );
+        init_repo(root);
+        let snap = GitIndexer::default()
+            .index(new_id(), root.to_str().unwrap())
+            .await
+            .unwrap();
+        assert!(snap.run_hints.iter().any(|h| h == "npm run build"));
     }
 
     #[tokio::test]
