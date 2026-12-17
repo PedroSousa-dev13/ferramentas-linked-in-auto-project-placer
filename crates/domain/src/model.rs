@@ -108,13 +108,35 @@ pub struct LlmProfile {
     pub pricing_json: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum OneOrMany {
+    One(String),
+    Many(Vec<String>),
+}
+
+/// Aceita um campo que o LLM pode devolver como string isolada ou como array
+/// (evita "invalid type: string ..., expected a sequence").
+fn one_or_many<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(match OneOrMany::deserialize(deserializer)? {
+        OneOrMany::One(s) => vec![s],
+        OneOrMany::Many(v) => v,
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GeneratedPost {
     pub hook: String,
     pub body: String,
+    #[serde(default, deserialize_with = "one_or_many")]
     pub hashtags: Vec<String>,
+    #[serde(default, deserialize_with = "one_or_many")]
     pub suggested_alt_text: Vec<String>,
+    #[serde(default, deserialize_with = "one_or_many")]
     pub warnings: Vec<String>,
 }
 
@@ -299,8 +321,12 @@ pub struct CaptureRequest {
     /// Lista de argumentos: nunca se usa `shell: true` (ADR-008 / G2).
     pub run_command: Vec<String>,
     pub working_dir: String,
+    /// URL base. Vazia => a app deteta a porta de dev automaticamente.
     pub url: String,
-    pub viewport: Viewport,
+    /// Páginas/rotas a captar (ex.: ["/", "/about"]); "" ou "/" = home.
+    pub pages: Vec<String>,
+    /// Um ou mais viewports capturados por página (ADR-008/G2).
+    pub viewports: Vec<Viewport>,
     pub timeout_secs: u64,
 }
 

@@ -1,7 +1,41 @@
 import { useEffect, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Camera,
+  Check,
+  Eye,
+  LoaderCircle,
+  Pencil,
+  RefreshCw,
+  Save,
+  ScanSearch,
+  Send,
+  Square,
+  Sparkles,
+  Star,
+  Trash2,
+  TriangleAlert,
+  Upload,
+} from "lucide-react";
+
+import {
+  Badge,
+  Button,
+  Card,
+  Field,
+  Input,
+  Notice,
+  Progress,
+  SectionHeading,
+  Select,
+  Textarea,
+} from "../components/ui";
+import { cx } from "../lib/cx";
 import { navigate } from "../lib/router";
 
 interface Project {
@@ -95,11 +129,14 @@ export function Post({ projectId }: { projectId: string }) {
 
   const [profiles, setProfiles] = useState<LlmProfile[]>([]);
   const [profileId, setProfileId] = useState("");
+  const [agentProfileId, setAgentProfileId] = useState(""); // provedor que conduz a captura com IA
   const [hook, setHook] = useState("");
   const [body, setBody] = useState("");
   const [hashtags, setHashtags] = useState("");
 
   const [runCommand, setRunCommand] = useState("");
+  const [autoCommand, setAutoCommand] = useState(""); // comando detetado pela app (piloto automático)
+  const [routes, setRoutes] = useState<string[]>([]); // páginas detetadas no projeto
   const [captureUrl, setCaptureUrl] = useState("http://localhost:5173");
   const [viewport, setViewport] = useState("desktop");
 
@@ -114,6 +151,19 @@ export function Post({ projectId }: { projectId: string }) {
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Progresso do agente de captura: passos decididos pela IA, em tempo real.
+  interface AgentStepInfo {
+    attempt: number;
+    command: string;
+    kind: string;
+    why: string;
+    status: "running" | "ok" | "failed";
+    detail?: string;
+  }
+  const [agentSteps, setAgentSteps] = useState<AgentStepInfo[]>([]);
+  const [agentPhase, setAgentPhase] = useState("");
+  const [agentElapsed, setAgentElapsed] = useState(0);
 
   const [mode, setMode] = useState<UsageMode>(() =>
     localStorage.getItem("ui.mode") === "livre" ? "livre" : "guiado",
@@ -148,7 +198,9 @@ export function Post({ projectId }: { projectId: string }) {
 
   async function loadSnapshot(s: Snapshot) {
     setSnapshot(s);
-    setRunCommand(s.run_hints.find((hint) => !hint.startsWith("tag:")) ?? "");
+    const detected = s.run_hints.find((hint) => !hint.startsWith("tag:")) ?? "";
+    setRunCommand(detected);
+    setAutoCommand(detected);
     const [found, latest] = await Promise.all([
       invoke<MediaAsset[]>("list_media", { snapshotId: s.id }),
       invoke<Draft | null>("latest_draft", { snapshotId: s.id }),
@@ -167,8 +219,12 @@ export function Post({ projectId }: { projectId: string }) {
           invoke<PublishJob[]>("list_publish_jobs"),
         ]);
         setProject(plist.find((p) => p.id === projectId) ?? null);
+        invoke<string[]>("detect_routes", { projectId }).then(setRoutes).catch(() => setRoutes([]));
         setProfiles(profs);
-        if (profs.length > 0) setProfileId(profs[0].id);
+        if (profs.length > 0) {
+          setProfileId(profs[0].id);
+          setAgentProfileId((prev) => prev || profs[0].id);
+        }
         setAccounts(accs);
         if (accs.length > 0) setAccountId(accs[0].id);
         setJobs(jobsList);
@@ -190,6 +246,58 @@ export function Post({ projectId }: { projectId: string }) {
       .then(setChecklist)
       .catch(() => setChecklist([]));
   }, [draft?.id, media]);
+
+  // Progresso em tempo real do agente de captura (eventos do Rust).
+  useEffect(() => {
+    let alive = true;
+    const unsubs: Array<() => void> = [];
+    type StepEvent = AgentStepInfo & { total?: number };
+    void (async () => {
+      const stepEvent = await listen<StepEvent>("agent:step", (e) => {
+        if (!alive) return;
+        setAgentSteps((prev) => {
+          const idx = prev.findIndex((s) => s.attempt === e.payload.attempt);
+          const next = [...prev];
+          const info: AgentStepInfo = {
+            attempt: e.payload.attempt,
+            command: e.payload.command,
+            kind: e.payload.kind,
+            why: e.payload.why,
+            status: e.payload.status,
+            detail: e.payload.detail,
+          };
+          if (idx >= 0 && e.payload.status !== "running") next[idx] = info;
+          else next.push(info);
+          return next;
+        });
+      });
+      const capturing = await listen<{ url: string; pages: number }>("agent:capturing", (e) => {
+        if (alive) setAgentPhase(`A tirar prints de ${e.payload.pages} página(s) em ${e.payload.url}…`);
+      });
+      const done = await listen<{ images: number }>("agent:done", () => {
+        if (alive) setAgentPhase("Concluído");
+      });
+      const failed = await listen<{ message: string }>("agent:failed", (e) => {
+        if (alive) setAgentPhase(e.payload.message);
+      });
+      if (!alive) {
+        [stepEvent, capturing, done, failed].forEach((fn) => fn());
+        return;
+      }
+      unsubs.push(stepEvent, capturing, done, failed);
+    })();
+    return () => {
+      alive = false;
+      unsubs.forEach((fn) => fn());
+    };
+  }, []);
+
+  // Cronómetro do agente: corre enquanto houver trabalho a decorrer.
+  useEffect(() => {
+    if (!busy || agentPhase === "" || agentPhase === "Concluído") return;
+    const id = setInterval(() => setAgentElapsed((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, [busy, agentPhase]);
 
   // Gates por passo: só avançam com o requisito cumprido.
   const stepDone = [
@@ -222,19 +330,38 @@ export function Post({ projectId }: { projectId: string }) {
     if (updated) setSnapshot(updated);
   }
 
-  async function capture() {
-    if (!snapshot || !runCommand.trim() || !captureUrl.trim()) return;
-    const command = runCommand.split(/\s+/).filter((part) => part.length > 0);
+  async function capture(viewports: string[], url: string, commandStr: string, pages: string[]) {
+    if (!snapshot || !commandStr.trim()) return;
+    const command = commandStr.split(/\s+/).filter((part) => part.length > 0);
     const created = await run(() =>
       invoke<MediaAsset[]>("capture_screenshots", {
         snapshotId: snapshot.id,
         runCommand: command,
-        url: captureUrl,
-        viewport,
+        url, // "" => o backend deteta a porta de dev automaticamente
+        pages,
+        viewports,
         timeoutSecs: 60,
       }),
     );
-    if (created) setMedia(created);
+    if (created) setMedia((prev) => [...prev, ...created]);
+  }
+
+  // Piloto automático completo: a LLM analisa o projeto, corre o que for preciso
+  // (instalar deps, comando de arranque), deteta a porta, tira os prints e guarda-os.
+  async function captureWithAgent() {
+    if (!snapshot) return;
+    const provider = agentProfileId || profileId;
+    if (!provider) return;
+    setAgentSteps([]);
+    setAgentPhase("A analisar o projeto…");
+    setAgentElapsed(0);
+    const created = await run(() =>
+      invoke<MediaAsset[]>("capture_with_agent", {
+        snapshotId: snapshot.id,
+        profileId: provider,
+      }),
+    );
+    if (created) setMedia((prev) => [...prev, ...created]);
   }
 
   async function importFiles() {
@@ -248,7 +375,7 @@ export function Post({ projectId }: { projectId: string }) {
     const created = await run(() =>
       invoke<MediaAsset[]>("import_media", { snapshotId: snapshot.id, paths }),
     );
-    if (created) setMedia(created);
+    if (created) setMedia((prev) => [...prev, ...created]);
   }
 
   async function editMedia(
@@ -351,15 +478,15 @@ export function Post({ projectId }: { projectId: string }) {
 
   if (!project) {
     return (
-      <div className="card">
-        <h2>Projeto não encontrado</h2>
-        <p className="muted">
+      <Card>
+        <h2 className="display text-[26px]">Projeto não encontrado</h2>
+        <p className="text-muted">
           O projeto <code>{projectId}</code> já não existe.
         </p>
-        <button className="btn secondary" onClick={() => navigate("#/")}>
-          ← Voltar aos projetos
-        </button>
-      </div>
+        <Button variant="outline" onClick={() => navigate("#/")} icon={<ArrowLeft aria-hidden />}>
+          Voltar aos projetos
+        </Button>
+      </Card>
     );
   }
 
@@ -367,35 +494,48 @@ export function Post({ projectId }: { projectId: string }) {
   const manualPending = jobs.some((job) => job.mode === "browser" && job.status === "pending");
 
   return (
-    <div>
-      <div className="post-head">
-        <div>
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
           <a
             href="#/"
             onClick={(e) => {
               e.preventDefault();
               navigate("#/");
             }}
+            className="inline-flex items-center gap-1 text-[14px] font-semibold text-ketchup-ink hover:underline"
           >
-            ← Projetos
+            <ArrowLeft className="size-4" aria-hidden /> Projetos
           </a>
-          <h1 style={{ marginTop: 6 }}>{project.display_name}</h1>
-          <p className="muted" style={{ margin: 0 }}>
+          <h1 className="display mt-1 text-[clamp(28px,5vw,46px)]">{project.display_name}</h1>
+          <p className="text-[14px] text-muted">
             {snapshot
               ? `Snapshot ${snapshot.hash.slice(0, 12)}… · ${snapshot.files.length} ficheiros · ${approvedCount} imagem(ns) aprovada(s)`
               : "Sem snapshot — indexa o projeto para começar."}
           </p>
         </div>
-        <div className="seg" role="group" aria-label="Modo de utilização">
+        <div
+          className="inline-flex shrink-0 overflow-hidden rounded-[var(--radius-sm)] border-2 border-ink"
+          role="group"
+          aria-label="Modo de utilização"
+        >
           <button
-            className={mode === "guiado" ? "on" : ""}
+            type="button"
+            className={cx(
+              "px-4 py-2 text-[14px] font-bold transition-colors",
+              mode === "guiado" ? "bg-ink text-cream" : "bg-white text-muted hov:bg-bun",
+            )}
             onClick={() => switchMode("guiado")}
             title="Passos sequenciais: cada gate bloqueia o avanço"
           >
             Guiado
           </button>
           <button
-            className={mode === "livre" ? "on" : ""}
+            type="button"
+            className={cx(
+              "px-4 py-2 text-[14px] font-bold transition-colors",
+              mode === "livre" ? "bg-ink text-cream" : "bg-white text-muted hov:bg-bun",
+            )}
             onClick={() => switchMode("livre")}
             title="Navega livremente; os gates continuam ativos no backend"
           >
@@ -404,297 +544,368 @@ export function Post({ projectId }: { projectId: string }) {
         </div>
       </div>
 
-      {error && <div className="banner err">{error}</div>}
-      {busy && <p className="muted">A trabalhar…</p>}
+      {error && <Notice tone="error">{error}</Notice>}
+      {busy && <p className="text-[14px] text-muted">A trabalhar…</p>}
 
-      <div className="stepper" role="tablist" aria-label="Etapas do post">
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Etapas do post">
         {STEPS.map((label, i) => (
           <button
             key={label}
+            type="button"
             role="tab"
             aria-selected={step === i}
-            className={`step-btn${step === i ? " current" : ""}${stepDone[i] ? " done" : ""}`}
             disabled={i > unlocked}
             onClick={() => setStep(i)}
+            className={cx(
+              "inline-flex items-center gap-2 rounded-[var(--radius-sm)] border-2 px-3.5 py-2.5 text-[14px] font-semibold transition-all",
+              step === i
+                ? "border-ink text-ink shadow-[var(--shadow-hard-sm)]"
+                : "border-[var(--color-line)] text-muted",
+              i > unlocked && "cursor-not-allowed opacity-45",
+            )}
           >
-            <span className="num">{stepDone[i] ? "✓" : i + 1}</span> {label}
+            <span
+              className={cx(
+                "flex size-6 items-center justify-center rounded-full text-[13px] font-extrabold",
+                stepDone[i]
+                  ? "bg-pickle text-white"
+                  : step === i
+                    ? "bg-ketchup text-white"
+                    : "bg-bun text-muted",
+              )}
+            >
+              {stepDone[i] ? <Check className="size-3.5" aria-hidden /> : i + 1}
+            </span>
+            {label}
           </button>
         ))}
       </div>
 
       {step === 0 && (
-        <div className="card">
-          <h2>1 · Indexação do projeto</h2>
+        <Card>
+          <SectionHeading kicker="Passo 1" title="Indexação do projeto" className="mb-4" />
           {!snapshot ? (
-            <>
-              <p className="muted">
+            <div className="flex flex-col gap-4">
+              <p className="text-muted">
                 A app varre a pasta, deteta a stack, sugere comandos de arranque e bloqueia
                 ficheiros com segredos (gate G1: só confirmas tu o que entra no post).
               </p>
-              <button className="btn" onClick={indexProject} disabled={busy}>
-                Indexar projeto
-              </button>
-            </>
+              <div>
+                <Button onClick={indexProject} disabled={busy} loading={busy} icon={<ScanSearch aria-hidden />}>
+                  Indexar projeto
+                </Button>
+              </div>
+            </div>
           ) : (
-            <>
-              <p>
+            <div className="flex flex-col gap-4">
+              <p className="text-[14px]">
                 Hash <code>{snapshot.hash.slice(0, 16)}…</code> ·{" "}
                 <strong>Stack:</strong> {snapshot.stack.join(", ") || "não detetada"} ·{" "}
                 <strong>Comandos:</strong> {snapshot.run_hints.join(" · ") || "nenhum"}
               </p>
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Incluir</th>
-                    <th>Ficheiro</th>
-                    <th>Rank</th>
-                    <th>Bytes</th>
-                    <th>Aviso</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {snapshot.files.map((f) => (
-                    <tr key={f.path}>
-                      <td>
-                        <input
-                          type="checkbox"
-                          checked={f.included}
-                          disabled={f.blocked || busy}
-                          onChange={(e) => toggle(f.path, e.target.checked)}
-                        />
-                      </td>
-                      <td className="mono">{f.path}</td>
-                      <td>{f.rank}</td>
-                      <td>{f.size_bytes}</td>
-                      <td style={{ color: f.blocked ? "var(--color-danger)" : "var(--color-muted)" }}>
-                        {f.reason ?? ""}
-                      </td>
+              <div className="overflow-x-auto rounded-[var(--radius-sm)] ring-1 ring-[var(--color-line)]">
+                <table className="w-full border-collapse text-[13px]">
+                  <thead>
+                    <tr className="border-b-2 border-[var(--color-line)] bg-bun text-left">
+                      <th className="px-2.5 py-2 font-semibold">Incluir</th>
+                      <th className="px-2.5 py-2 font-semibold">Ficheiro</th>
+                      <th className="px-2.5 py-2 font-semibold">Rank</th>
+                      <th className="px-2.5 py-2 font-semibold">Bytes</th>
+                      <th className="px-2.5 py-2 font-semibold">Aviso</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-              <div style={{ marginTop: 12 }}>
-                <button className="btn secondary small" onClick={indexProject} disabled={busy}>
-                  Re-indexar
-                </button>
+                  </thead>
+                  <tbody>
+                    {snapshot.files.map((f) => (
+                      <tr key={f.path} className="border-b border-[var(--color-line)] last:border-0">
+                        <td className="px-2.5 py-1.5">
+                          <input
+                            type="checkbox"
+                            className="size-4 accent-[var(--color-ketchup)]"
+                            checked={f.included}
+                            disabled={f.blocked || busy}
+                            onChange={(e) => toggle(f.path, e.target.checked)}
+                          />
+                        </td>
+                        <td className="px-2.5 py-1.5 font-mono">{f.path}</td>
+                        <td className="px-2.5 py-1.5">{f.rank}</td>
+                        <td className="px-2.5 py-1.5">{f.size_bytes}</td>
+                        <td className={cx("px-2.5 py-1.5", f.blocked ? "text-ketchup-ink" : "text-muted")}>
+                          {f.reason ?? ""}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            </>
+              <div>
+                <Button variant="outline" size="sm" onClick={indexProject} disabled={busy} icon={<RefreshCw aria-hidden />}>
+                  Re-indexar
+                </Button>
+              </div>
+            </div>
           )}
-        </div>
+        </Card>
       )}
 
       {step === 1 && (
-        <div className="card">
-          <h2>2 · Imagens</h2>
-          <p className="muted">
-            Confirma o comando que vai arrancar (gate G2): nada é executado sem a tua confirmação.
-            Depois aprova as imagens, escolhe a capa e escreve o texto alternativo.
-          </p>
-          <div className="form-row">
-            <label className="field" style={{ flexBasis: 240 }}>
-              Comando de arranque
-              <input
-                className="input"
-                value={runCommand}
-                onChange={(e) => setRunCommand(e.target.value)}
-                placeholder="npm run dev"
-              />
-            </label>
-            <label className="field">
-              URL
-              <input
-                className="input"
-                value={captureUrl}
-                onChange={(e) => setCaptureUrl(e.target.value)}
-                placeholder="http://localhost:5173"
-              />
-            </label>
-            <label className="field">
-              Viewport
-              <select className="input" value={viewport} onChange={(e) => setViewport(e.target.value)}>
-                <option value="desktop">Desktop 1440×900</option>
-                <option value="laptop">Laptop 1280×800</option>
-                <option value="mobile">Mobile 390×844</option>
-              </select>
-            </label>
-            <button className="btn" onClick={capture} disabled={busy || !runCommand.trim()}>
-              Capturar
-            </button>
-            <button className="btn secondary" onClick={() => run(() => invoke<boolean>("stop_capture"))} disabled={busy}>
-              Parar
-            </button>
-            <button className="btn secondary" onClick={importFiles} disabled={busy}>
-              Importar fotos
-            </button>
+        <Card>
+          <SectionHeading
+            kicker="Passo 2"
+            title="Imagens"
+            body="A app analisa o projeto, corre-o e tira um print de cada página — automático."
+            className="mb-4"
+          />
+          <div className="mb-4 rounded-[var(--radius-md)] border-2 border-[var(--color-line)] bg-[#fffaf0] p-4">
+            <div className="mb-3 flex items-center gap-2">
+              <Sparkles className="size-4 text-ketchup" aria-hidden />
+              <span className="condensed text-[16px]">Agente de captura (IA)</span>
+            </div>
+            <p className="mb-3 text-[13px] text-muted">
+              {routes.length > 0
+                ? `A IA vai analisar o projeto, correr o que for preciso (instalar dependências, iniciar o servidor), detetar a porta e tirar um print de cada uma das ${routes.length} páginas. Máx. 8 passos; cada comando é registado.`
+                : "Não detetei páginas no código deste projeto — usa a captura manual abaixo."}
+            </p>
+            {routes.length > 0 && (
+              <div className="mb-3 flex flex-wrap gap-1.5">
+                {routes.map((r) => (
+                  <span key={r} className="rounded-[8px] bg-bun px-2 py-0.5 font-mono text-[12px] text-ink">{r}</span>
+                ))}
+              </div>
+            )}
+            <div className="mb-3 max-w-sm">
+              <Field label="Provedor de IA que conduz a captura">
+                <Select
+                  value={agentProfileId}
+                  onChange={(e) => setAgentProfileId(e.target.value)}
+                  disabled={profiles.length === 0}
+                >
+                  {profiles.length === 0 && <option>Sem perfis — cria um em Primeiros passos</option>}
+                  {profiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} — {p.model}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
+            {agentSteps.length > 0 && (
+              <div className="mb-3 rounded-[var(--radius-sm)] border-2 border-[var(--color-line)] bg-white p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="condensed text-[14px]">
+                    Passo {agentSteps[agentSteps.length - 1].attempt} de 8
+                  </span>
+                  <span className="font-mono text-[12px] text-muted">
+                    {Math.floor(agentElapsed / 60)}:{String(agentElapsed % 60).padStart(2, "0")}
+                  </span>
+                </div>
+                <Progress
+                  value={agentSteps[agentSteps.length - 1].attempt}
+                  max={8}
+                  label="Progresso do agente de captura"
+                  tone={agentPhase === "Concluído" ? "pickle" : "ketchup"}
+                />
+                <p className="mt-2 text-[13px] font-semibold text-muted">{agentPhase}</p>
+                <ol className="mt-2 flex flex-col gap-1">
+                  {agentSteps.map((s, i) => (
+                    <li key={`${s.attempt}-${i}`} className="flex items-start gap-2 text-[12px]">
+                      {s.status === "running" ? (
+                        <LoaderCircle className="mt-0.5 size-3.5 shrink-0 animate-spin text-ketchup" aria-hidden />
+                      ) : s.status === "ok" ? (
+                        <Check className="mt-0.5 size-3.5 shrink-0 text-pickle" aria-hidden />
+                      ) : (
+                        <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-ketchup" aria-hidden />
+                      )}
+                      <span className="font-mono">
+                        {s.command}
+                        {s.kind === "install" ? " (instalar)" : " (servir)"}
+                      </span>
+                      {s.why && <span className="text-muted">— {s.why}</span>}
+                      {s.detail && s.status !== "running" && (
+                        <span className="truncate text-muted">· {s.detail}</span>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                onClick={captureWithAgent}
+                loading={busy}
+                disabled={!snapshot || !(agentProfileId || profileId) || routes.length === 0}
+                icon={<Sparkles aria-hidden />}
+                title="A IA analisa o projeto, corre-o (instalando o que faltar), deteta a porta e tira um print de cada página"
+              >
+                Capturar páginas com IA ({routes.length})
+              </Button>
+              <Button variant="outline" onClick={importFiles} disabled={busy} icon={<Upload aria-hidden />}>
+                Importar fotos
+              </Button>
+              <Button variant="ghost" onClick={() => run(() => invoke<boolean>("stop_capture"))} disabled={busy} icon={<Square aria-hidden />}>
+                Parar
+              </Button>
+            </div>
           </div>
+          <details className="mb-4 rounded-[var(--radius-sm)] border border-[var(--color-line)]">
+            <summary className="cursor-pointer px-4 py-2 text-[13px] font-semibold text-muted">Ajustes manuais</summary>
+            <div className="grid gap-3 p-4 sm:grid-cols-3">
+              <Field label="Comando de arranque (detetado pela app)">
+                <Input value={runCommand} onChange={(e) => setRunCommand(e.target.value)} placeholder="npm run dev" />
+              </Field>
+              <Field label="URL (captura manual)">
+                <Input value={captureUrl} onChange={(e) => setCaptureUrl(e.target.value)} placeholder="http://localhost:5173" />
+              </Field>
+              <Field label="Viewport">
+                <Select value={viewport} onChange={(e) => setViewport(e.target.value)}>
+                  <option value="desktop">Desktop 1440×900</option>
+                  <option value="laptop">Laptop 1280×800</option>
+                  <option value="mobile">Mobile 390×844</option>
+                </Select>
+              </Field>
+            </div>
+            <div className="px-4 pb-4">
+              <Button
+                variant="outline"
+                onClick={() => capture([viewport], captureUrl, runCommand, [""])}
+                loading={busy}
+                disabled={!snapshot || !runCommand.trim() || !captureUrl.trim()}
+                icon={<Camera aria-hidden />}
+              >
+                Capturar 1 (manual)
+              </Button>
+            </div>
+          </details>
 
           {media.length === 0 ? (
-            <p className="muted" style={{ marginTop: 12 }}>
-              Ainda não há imagens. Captura o projeto ou importa fotos.
-            </p>
+            <p className="mt-4 text-muted">Ainda não há imagens. Captura o projeto ou importa fotos.</p>
           ) : (
-            <div className="media-grid" style={{ marginTop: 12 }}>
+            <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3">
               {media.map((item) => (
-                <div className="media-card" key={item.id}>
+                <div key={item.id} className="flex flex-col gap-2 rounded-[var(--radius-sm)] bg-bun p-2.5 ring-1 ring-[var(--color-line)]">
                   <img
                     src={convertFileSrc(item.stored_path)}
                     alt={item.alt_text || "sem legenda"}
+                    className="h-32 w-full rounded-[8px] object-cover"
                   />
-                  <p className="muted" style={{ fontSize: 12, margin: "6px 0" }}>
+                  <p className="text-[12px] text-muted">
                     {item.kind} · {item.width}×{item.height}
                   </p>
-                  <label style={{ display: "block", fontSize: 13 }}>
+                  <label className="flex items-center gap-2 text-[13px] font-semibold">
                     <input
                       type="checkbox"
+                      className="size-4 accent-[var(--color-pickle)]"
                       checked={item.approved}
                       onChange={(e) => editMedia(item, { approved: e.target.checked })}
                     />{" "}
                     Aprovar
                   </label>
-                  <label style={{ display: "block", fontSize: 13 }}>
+                  <label className="flex items-center gap-2 text-[13px] font-semibold">
                     <input
                       type="radio"
                       name="capa"
+                      className="size-4 accent-[var(--color-mustard)]"
                       checked={item.is_cover}
                       onChange={() => editMedia(item, { isCover: true })}
                     />{" "}
                     Capa
                   </label>
-                  <input
-                    className="input"
-                    style={{ marginTop: 6, height: 34, fontSize: 13 }}
+                  <Input
+                    className="h-9 text-[13px]"
                     value={item.alt_text}
                     onChange={(e) => editMedia(item, { altText: e.target.value })}
                     placeholder="Texto alternativo"
                   />
-                  <button
-                    className="btn ghost small"
-                    style={{ marginTop: 6 }}
-                    onClick={() => removeMedia(item.id)}
-                  >
+                  <Button variant="ghost" size="sm" className="self-start text-ketchup-ink" onClick={() => removeMedia(item.id)} icon={<Trash2 aria-hidden />}>
                     Remover
-                  </button>
+                  </Button>
                 </div>
               ))}
             </div>
           )}
-        </div>
+        </Card>
       )}
 
       {step === 2 && (
-        <div className="card">
-          <h2>3 · Rascunho do post</h2>
-          <div className="form-row">
-            <label className="field">
-              Perfil de IA
-              <select
-                className="input"
-                value={profileId}
-                onChange={(e) => setProfileId(e.target.value)}
-                disabled={profiles.length === 0}
-              >
+        <Card>
+          <SectionHeading kicker="Passo 3" title="Rascunho do post" className="mb-4" />
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label="Perfil de IA" className="min-w-[240px] flex-1">
+              <Select value={profileId} onChange={(e) => setProfileId(e.target.value)} disabled={profiles.length === 0}>
                 {profiles.length === 0 && <option>Sem perfis — cria um em Primeiros passos</option>}
                 {profiles.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name} — {p.model}
                   </option>
                 ))}
-              </select>
-            </label>
-            <button className="btn" onClick={generate} disabled={busy || !profileId || !snapshot}>
+              </Select>
+            </Field>
+            <Button onClick={generate} disabled={busy || !profileId || !snapshot} icon={<Sparkles aria-hidden />}>
               Gerar descrição
-            </button>
+            </Button>
           </div>
 
           {draft && (
-            <div style={{ marginTop: 16, borderTop: "1px solid var(--color-line)", paddingTop: 16 }}>
-              <p>
+            <div className="mt-5 flex flex-col gap-3 border-t-2 border-[var(--color-line)] pt-5">
+              <p className="flex items-center gap-2 text-[14px]">
                 Estado:{" "}
-                <span className={`status-badge ${draft.status === "Aprovado" ? "aprovado" : "outro"}`}>
-                  {draft.status}
-                </span>
+                <Badge tone={draft.status === "Aprovado" ? "pickle" : "bun"}>{draft.status}</Badge>
               </p>
-              <label className="field">
-                Gancho
-                <input
-                  className="input"
-                  value={hook}
-                  onChange={(e) => setHook(e.target.value)}
-                  style={{ height: "auto", padding: 10 }}
-                />
-              </label>
-              <label className="field" style={{ marginTop: 10 }}>
-                Corpo
-                <textarea
-                  className="input"
-                  value={body}
-                  onChange={(e) => setBody(e.target.value)}
-                  rows={8}
-                />
-              </label>
-              <label className="field" style={{ marginTop: 10 }}>
-                Hashtags (separadas por vírgula)
-                <input
-                  className="input"
-                  value={hashtags}
-                  onChange={(e) => setHashtags(e.target.value)}
-                />
-              </label>
+              <Field label="Gancho">
+                <Input value={hook} onChange={(e) => setHook(e.target.value)} />
+              </Field>
+              <Field label="Corpo">
+                <Textarea value={body} onChange={(e) => setBody(e.target.value)} rows={8} />
+              </Field>
+              <Field label="Hashtags (separadas por vírgula)">
+                <Input value={hashtags} onChange={(e) => setHashtags(e.target.value)} />
+              </Field>
               {draft.post.warnings.length > 0 && (
-                <ul>
+                <ul className="flex flex-col gap-1">
                   {draft.post.warnings.map((w, i) => (
-                    <li key={i} style={{ color: "var(--color-warning)" }}>
-                      {w}
+                    <li key={i} className="flex items-center gap-2 text-[14px] text-[#8a6d00]">
+                      <TriangleAlert className="size-4 shrink-0" aria-hidden /> {w}
                     </li>
                   ))}
                 </ul>
               )}
-              <button style={{ marginTop: 8 }} className="btn secondary small" onClick={saveDraft} disabled={busy}>
-                Guardar alterações
-              </button>
+              <div>
+                <Button variant="outline" size="sm" onClick={saveDraft} disabled={busy} icon={<Save aria-hidden />}>
+                  Guardar alterações
+                </Button>
+              </div>
 
-              <div style={{ marginTop: 16, padding: 14, background: "var(--color-bun)", borderRadius: "var(--radius-sm)" }}>
-                <strong>Checklist de aprovação (gate G3)</strong>
+              <div className="rounded-[var(--radius-sm)] bg-bun p-4">
+                <p className="mb-2 text-[14px] font-bold">Checklist de aprovação (gate G3)</p>
                 {checklist.length === 0 ? (
-                  <p style={{ color: "var(--color-success)", margin: "6px 0 0" }}>
-                    Tudo pronto para aprovar.
-                  </p>
+                  <p className="text-[14px] font-semibold text-pickle">Tudo pronto para aprovar.</p>
                 ) : (
-                  <ul style={{ marginBottom: 0 }}>
+                  <ul className="flex flex-col gap-1">
                     {checklist.map((item, i) => (
-                      <li key={i} style={{ color: "var(--color-warning)" }}>
-                        {item}
+                      <li key={i} className="flex items-center gap-2 text-[14px] text-[#8a6d00]">
+                        <TriangleAlert className="size-4 shrink-0" aria-hidden /> {item}
                       </li>
                     ))}
                   </ul>
                 )}
-                <div style={{ marginTop: 10, display: "flex", gap: 8 }}>
-                  <button
-                    className="btn"
-                    onClick={approveDraft}
-                    disabled={busy || checklist.length > 0 || draft.status === "Aprovado"}
-                  >
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button onClick={approveDraft} disabled={busy || checklist.length > 0 || draft.status === "Aprovado"} icon={<Check aria-hidden />}>
                     Aprovar rascunho
-                  </button>
-                  <button
-                    className="btn secondary"
-                    onClick={reopenDraft}
-                    disabled={busy || draft.status !== "Aprovado"}
-                  >
+                  </Button>
+                  <Button variant="outline" onClick={reopenDraft} disabled={busy || draft.status !== "Aprovado"} icon={<Pencil aria-hidden />}>
                     Voltar a editar
-                  </button>
+                  </Button>
                 </div>
               </div>
             </div>
           )}
-        </div>
+        </Card>
       )}
 
       {step === 3 && (
-        <div className="card">
-          <h2>4 · Publicação</h2>
+        <Card>
+          <SectionHeading kicker="Passo 4" title="Publicação" className="mb-4" />
           {accounts.length === 0 && (
-            <div className="banner info">
+            <Notice tone="info" className="mb-4">
               Sem conta LinkedIn ligada. Configura a app e liga a conta em{" "}
               <a
                 href="#/config"
@@ -702,132 +913,128 @@ export function Post({ projectId }: { projectId: string }) {
                   e.preventDefault();
                   navigate("#/config");
                 }}
+                className="font-bold underline"
               >
                 Configuração
               </a>{" "}
               — entretanto podes usar o dry-run ou o modo manual.
-            </div>
+            </Notice>
           )}
-          <div className="form-row">
-            <label className="field">
-              Conta
-              <select
-                className="input"
-                value={accountId}
-                onChange={(e) => setAccountId(e.target.value)}
-                disabled={accounts.length === 0}
-              >
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Field label="Conta">
+              <Select value={accountId} onChange={(e) => setAccountId(e.target.value)} disabled={accounts.length === 0}>
                 {accounts.length === 0 && <option>Sem conta ligada</option>}
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.display_name}
                   </option>
                 ))}
-              </select>
-            </label>
-            <label className="field">
-              Modo
-              <select className="input" value={publishMode} onChange={(e) => setPublishMode(e.target.value)}>
+              </Select>
+            </Field>
+            <Field label="Modo">
+              <Select value={publishMode} onChange={(e) => setPublishMode(e.target.value)}>
                 <option value="api">Posts API</option>
                 <option value="legacy_api">ugcPosts legado</option>
                 <option value="browser">Browser (manual, opt-in)</option>
                 <option value="dry_run">Dry-run</option>
-              </select>
-            </label>
-            <label className="field">
-              Visibilidade
-              <select className="input" value={visibility} onChange={(e) => setVisibility(e.target.value)}>
+              </Select>
+            </Field>
+            <Field label="Visibilidade">
+              <Select value={visibility} onChange={(e) => setVisibility(e.target.value)}>
                 <option value="PUBLIC">Público</option>
                 <option value="CONNECTIONS">Conexões</option>
-              </select>
-            </label>
-            <label style={{ fontSize: 13, display: "flex", alignItems: "center", gap: 6 }}>
-              <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />{" "}
+              </Select>
+            </Field>
+            <label className="flex items-center gap-2 text-[13px] font-semibold text-muted">
+              <input
+                type="checkbox"
+                className="size-4 accent-[var(--color-ketchup)]"
+                checked={consent}
+                onChange={(e) => setConsent(e.target.checked)}
+              />{" "}
               Autorizo o modo browser (G5)
             </label>
           </div>
 
-          <div style={{ marginTop: 12, display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button className="btn secondary" onClick={showPreview} disabled={busy || !draft}>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Button variant="outline" onClick={showPreview} disabled={busy || !draft} icon={<Eye aria-hidden />}>
               Pré-visualizar (dry-run)
-            </button>
-            <button
-              className="btn"
+            </Button>
+            <Button
               onClick={publishNow}
               disabled={busy || !draft || draft.status !== "Aprovado" || !accountId}
+              icon={<Send aria-hidden />}
             >
               Publicar
-            </button>
+            </Button>
           </div>
 
           {draft && draft.status !== "Aprovado" && (
-            <p style={{ color: "var(--color-warning)" }}>
-              Aprova o rascunho no passo 3 antes de publicar.
+            <p className="mt-3 flex items-center gap-2 text-[14px] text-[#8a6d00]">
+              <TriangleAlert className="size-4" aria-hidden /> Aprova o rascunho no passo 3 antes de publicar.
             </p>
           )}
 
           {preview && (
-            <textarea className="input" readOnly value={preview} rows={10} style={{ marginTop: 12 }} />
+            <Textarea readOnly value={preview} rows={10} className="mt-3 bg-bun font-mono text-[13px]" />
           )}
 
           {manualPending && (
-            <div style={{ marginTop: 12, padding: 12, background: "var(--color-warning-soft)", borderRadius: "var(--radius-sm)" }}>
-              <p style={{ margin: "0 0 8px" }}>
+            <div className="mt-3 rounded-[var(--radius-sm)] border-2 border-[#e0c56a] bg-[#fff3d1] p-3">
+              <p className="mb-2 text-[14px] font-semibold text-[#8a6d00]">
                 Publica o texto no LinkedIn e regista aqui o link do post:
               </p>
-              <input
-                className="input"
-                value={manualUrl}
-                onChange={(e) => setManualUrl(e.target.value)}
-                placeholder="https://www.linkedin.com/feed/update/..."
-              />
-              <button className="btn small" style={{ marginTop: 8 }} onClick={markManual} disabled={!manualUrl.trim()}>
+              <Input value={manualUrl} onChange={(e) => setManualUrl(e.target.value)} placeholder="https://www.linkedin.com/feed/update/..." />
+              <Button size="sm" className="mt-2" onClick={markManual} disabled={!manualUrl.trim()} icon={<Check aria-hidden />}>
                 Registar publicação manual
-              </button>
+              </Button>
             </div>
           )}
 
           {jobs.length > 0 && (
-            <div style={{ marginTop: 16 }}>
-              <h3>Jobs deste rascunho</h3>
-              <ul className="checklist">
+            <div className="mt-5">
+              <h3 className="display mb-2 text-[20px]">Jobs deste rascunho</h3>
+              <ul className="flex flex-col gap-2">
                 {jobs
                   .filter((job) => job.draft_id === draft?.id)
                   .map((job) => (
-                    <li key={job.id} className={job.status === "pending" ? "pending" : "done"}>
-                      <span className="mark">{job.status === "pending" ? "…" : "✓"}</span>
-                      {job.mode} — <code>{job.status}</code>{" "}
+                    <li key={job.id} className="flex flex-wrap items-center gap-2 rounded-[var(--radius-sm)] bg-bun px-3.5 py-2.5 text-[14px]">
+                      <Badge tone={job.status === "pending" ? "mustard" : job.error ? "ketchup" : "pickle"}>{job.status}</Badge>
+                      <span className="font-semibold">{job.mode}</span>
                       {job.receipt?.url && (
-                        <a href={job.receipt.url} onClick={(e) => { e.preventDefault(); openUrl(job.receipt!.url!); }}>
+                        <a
+                          href={job.receipt.url}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            openUrl(job.receipt!.url!);
+                          }}
+                          className="inline-flex items-center gap-1 font-semibold text-ketchup-ink hover:underline"
+                        >
                           ver post
                         </a>
                       )}
-                      {job.error && <span style={{ color: "var(--color-danger)" }}> {job.error}</span>}
+                      {job.error && <span className="text-ketchup-ink">{job.error}</span>}
                     </li>
                   ))}
               </ul>
             </div>
           )}
-        </div>
+        </Card>
       )}
 
-      <div className="wizard-nav">
-        <button
-          className="btn secondary"
-          onClick={() => setStep(Math.max(0, step - 1))}
-          disabled={step === 0}
-        >
-          ← Anterior
-        </button>
+      <div className="flex justify-between gap-3">
+        <Button variant="outline" onClick={() => setStep(Math.max(0, step - 1))} disabled={step === 0} icon={<ArrowLeft aria-hidden />}>
+          Anterior
+        </Button>
         {step < 3 && (
-          <button
-            className="btn"
+          <Button
             onClick={() => setStep(step + 1)}
             disabled={!stepDone[step] || busy}
             title={stepDone[step] ? undefined : "Conclui este passo para avançar"}
+            iconRight={<ArrowRight aria-hidden />}
           >
-            Seguinte →
-          </button>
+            Seguinte
+          </Button>
         )}
       </div>
     </div>

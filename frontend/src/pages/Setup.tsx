@@ -1,6 +1,17 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { ArrowRight } from "lucide-react";
+
 import { LlmProfileForm, type LlmProfileInfo } from "../components/LlmProfileForm";
+import {
+  Button,
+  Card,
+  CheckItem,
+  CheckList,
+  Notice,
+  PageHero,
+  SectionHeading,
+} from "../components/ui";
 
 export function Setup({ onDone }: { onDone: () => void }) {
   const [profiles, setProfiles] = useState<LlmProfileInfo[]>([]);
@@ -27,70 +38,71 @@ export function Setup({ onDone }: { onDone: () => void }) {
   const hasProfile = profiles.length > 0;
 
   return (
-    <div>
-      <div className="setup-hero">
-        <h1>Primeiros passos</h1>
-        <p>
-          Cria pelo menos um perfil de IA para poder gerar posts. A chave fica guardada no cofre do
-          Windows, nunca na base de dados. A ligação ao LinkedIn pode ser feita mais tarde.
-        </p>
-      </div>
+    <div className="flex flex-col gap-6">
+      <PageHero
+        kicker="Onboarding"
+        title="Primeiros passos"
+        body="Cria pelo menos um perfil de IA para poder gerar posts. A chave fica guardada no cofre do Windows, nunca na base de dados. A ligação ao LinkedIn pode ser feita mais tarde."
+      />
 
-      {error && <div className="banner err">Erro: {error}</div>}
+      {error && <Notice tone="error">Erro: {error}</Notice>}
 
-      <div className="card">
-        <h2>Onde é que estás</h2>
-        <ul className="checklist">
-          <li className={hasProfile ? "done" : "pending"}>
-            <span className="mark">{hasProfile ? "✓" : "…"}</span>
-            Perfil de IA criado {hasProfile ? "" : "(obrigatório)"}
-          </li>
-          <li className={linkedinConfigured ? "done" : "pending"}>
-            <span className="mark">{linkedinConfigured ? "✓" : "…"}</span>
+      <Card>
+        <SectionHeading title="Onde é que estás" className="mb-4" />
+        <CheckList>
+          <CheckItem done={hasProfile}>
+            Perfil de IA criado{hasProfile ? "" : " (obrigatório)"}
+          </CheckItem>
+          <CheckItem done={linkedinConfigured}>
             App LinkedIn configurada (opcional — podes publicar em modo manual sem ela)
-          </li>
-        </ul>
-      </div>
+          </CheckItem>
+        </CheckList>
+      </Card>
 
-      <div className="card">
-        <h2>1 · Criar perfil de IA</h2>
-        <p className="muted" style={{ marginTop: 0 }}>
-          Escolhe o provider — endpoint e nome ficam automáticos. Só precisas do modelo e da chave.
-        </p>
-        <LlmProfileForm
-          onSaved={refresh}
-          onError={setError}
+      <Card>
+        <SectionHeading
+          kicker="Passo 1"
+          title="Criar perfil de IA"
+          body="Escolhe o provider — endpoint e nome ficam automáticos. Só precisas do modelo e da chave."
+          className="mb-4"
         />
-      </div>
+        <LlmProfileForm onSaved={refresh} onError={setError} />
+      </Card>
 
       {hasProfile && (
-        <div className="card">
-          <h2>Perfis guardados</h2>
-          <ul className="checklist">
+        <Card>
+          <SectionHeading title="Perfis guardados" className="mb-4" />
+          <CheckList>
             {profiles.map((p) => (
-              <li key={p.id} className="done">
-                <span className="mark">✓</span>
-                <strong>{p.name}</strong>&nbsp;— {p.provider_kind} · {p.model}
-              </li>
+              <CheckItem key={p.id} done>
+                <strong>{p.name}</strong> — {p.provider_kind} · {p.model}
+              </CheckItem>
             ))}
-          </ul>
-        </div>
+          </CheckList>
+        </Card>
       )}
 
-      <button className="btn" onClick={onDone} disabled={!hasProfile}>
-        Continuar para os projetos →
-      </button>
-      {!hasProfile && (
-        <p className="muted" style={{ marginTop: 8 }}>
-          Cria um perfil de IA para desbloquear o resto da app.
-        </p>
-      )}
-      {!linkedinConfigured && hasProfile && (
-        <p className="muted" style={{ marginTop: 4 }}>
-          Sem app LinkedIn? Podes criar uma mais tarde em <code>#/config</code> ou publicar em modo
-          manual.
-        </p>
-      )}
+      <div className="flex flex-col gap-2">
+        <Button
+          onClick={onDone}
+          disabled={!hasProfile}
+          iconRight={<ArrowRight aria-hidden />}
+          className="self-start"
+        >
+          Continuar para os projetos
+        </Button>
+        {!hasProfile && (
+          <p className="text-[14px] text-muted">
+            Cria um perfil de IA para desbloquear o resto da app.
+          </p>
+        )}
+        {!linkedinConfigured && hasProfile && (
+          <p className="text-[14px] text-muted">
+            Sem app LinkedIn? Podes criar uma mais tarde em <code>#/config</code> ou publicar em
+            modo manual.
+          </p>
+        )}
+      </div>
     </div>
   );
 }

@@ -1,7 +1,21 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { Save, Unplug, Pencil, Trash2 } from "lucide-react";
+
 import { LlmProfileForm, type LlmProfileInfo } from "../components/LlmProfileForm";
+import {
+  Badge,
+  Button,
+  Card,
+  CheckItem,
+  CheckList,
+  Field,
+  Input,
+  Notice,
+  PageHero,
+  SectionHeading,
+} from "../components/ui";
 
 interface LinkedInAccount {
   id: string;
@@ -22,6 +36,8 @@ export function Config() {
   const [busy, setBusy] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<LlmProfileInfo | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   async function refresh() {
     try {
@@ -56,6 +72,22 @@ export function Config() {
     }
   }
 
+  async function removeProfile(id: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await invoke("delete_llm_profile", { profileId: id });
+      setConfirmDeleteId(null);
+      setEditing(null);
+      await refresh();
+    } catch (e) {
+      setError(String(e));
+      setConfirmDeleteId(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function connectLinkedIn() {
     setAuthBusy(true);
     setError(null);
@@ -72,108 +104,146 @@ export function Config() {
   }
 
   return (
-    <div>
-      <h1>Configuração</h1>
-      <p className="muted">
-        Perfis de IA, credenciais da app LinkedIn e contas ligadas. Os segredos ficam no cofre do
-        Windows, nunca na base de dados.
-      </p>
+    <div className="flex flex-col gap-6">
+      <PageHero
+        kicker="Configuração"
+        title="Configuração"
+        body="Perfis de IA, credenciais da app LinkedIn e contas ligadas. Os segredos ficam no cofre do Windows, nunca na base de dados."
+      />
 
-      {error && <div className="banner err">Erro: {error}</div>}
+      {error && <Notice tone="error">Erro: {error}</Notice>}
 
-      <div className="card">
-        <h2>Perfis de IA</h2>
+      <Card>
+        <SectionHeading title="Perfis de IA" className="mb-4" />
         {profiles.length > 0 && (
-          <ul className="checklist" style={{ marginBottom: 16 }}>
+          <ul className="mb-4 flex flex-col gap-2">
             {profiles.map((p) => (
-              <li key={p.id} className="done">
-                <span className="mark">✓</span>
-                <strong>{p.name}</strong>&nbsp;— {p.provider_kind} · {p.model}
+              <li
+                key={p.id}
+                className="flex flex-wrap items-center gap-2 rounded-[var(--radius-sm)] border-2 border-[var(--color-line)] bg-[#fffaf0] px-3 py-2"
+              >
+                <strong className="text-[14px]">{p.name}</strong>
+                <Badge tone="bun">{p.provider_kind}</Badge>
+                <span className="font-mono text-[12px] text-muted">{p.model}</span>
+                <div className="ml-auto flex items-center gap-1">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setEditing(p)}
+                    icon={<Pencil aria-hidden />}
+                  >
+                    Editar
+                  </Button>
+                  {confirmDeleteId === p.id ? (
+                    <>
+                      <Button
+                        variant="ketchup"
+                        size="sm"
+                        loading={busy}
+                        onClick={() => removeProfile(p.id)}
+                        icon={<Trash2 aria-hidden />}
+                      >
+                        Confirmar
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={() => setConfirmDeleteId(null)}>
+                        Cancelar
+                      </Button>
+                    </>
+                  ) : (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-ketchup"
+                      onClick={() => setConfirmDeleteId(p.id)}
+                      icon={<Trash2 aria-hidden />}
+                    >
+                      Remover
+                    </Button>
+                  )}
+                </div>
               </li>
             ))}
           </ul>
         )}
-        <LlmProfileForm
-          onSaved={refresh}
-          onError={setError}
-        />
-      </div>
+        {editing ? (
+          <div className="flex flex-col gap-3">
+            <p className="text-[13px] text-muted">
+              A editar <strong>{editing.name}</strong>. Deixa a chave API vazia para manter a atual.
+            </p>
+            <LlmProfileForm
+              profile={editing}
+              onSaved={() => {
+                setEditing(null);
+                refresh();
+              }}
+              onCancel={() => setEditing(null)}
+              onError={setError}
+            />
+          </div>
+        ) : (
+          <LlmProfileForm onSaved={refresh} onError={setError} />
+        )}
+      </Card>
 
-      <div className="card">
-        <h2>
-          App LinkedIn{" "}
-          <span className={`badge ${configured ? "ok" : "warn"}`}>
+      <Card>
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <h2 className="display text-[clamp(22px,3vw,30px)]">App LinkedIn</h2>
+          <Badge tone={configured ? "pickle" : "mustard"}>
             {configured ? "configurada" : "por configurar"}
-          </span>
-        </h2>
-        <div className="form-row">
-          <label className="field">
-            Client ID
-            <input
-              className="input"
-              value={clientId}
-              onChange={(e) => setClientId(e.target.value)}
-              placeholder="Client ID da app LinkedIn"
-            />
-          </label>
-          <label className="field">
-            Client secret
-            <input
-              className="input"
-              type="password"
-              value={clientSecret}
-              onChange={(e) => setClientSecret(e.target.value)}
-              placeholder="••••••••"
-            />
-          </label>
-          <label className="field">
-            Versão da API
-            <input
-              className="input"
-              value={apiVersion}
-              onChange={(e) => setApiVersion(e.target.value)}
-              placeholder="YYYYMM"
-            />
-          </label>
-          <button
-            className="btn"
+          </Badge>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Client ID">
+            <Input value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="Client ID da app LinkedIn" />
+          </Field>
+          <Field label="Client secret">
+            <Input type="password" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} placeholder="••••••••" />
+          </Field>
+          <Field label="Versão da API">
+            <Input value={apiVersion} onChange={(e) => setApiVersion(e.target.value)} placeholder="YYYYMM" />
+          </Field>
+        </div>
+        <div className="mt-4">
+          <Button
             onClick={saveConfig}
             disabled={busy || !clientId.trim() || !clientSecret.trim()}
+            loading={busy}
+            icon={<Save aria-hidden />}
           >
             Guardar config
-          </button>
+          </Button>
         </div>
-      </div>
+      </Card>
 
-      <div className="card">
-        <h2>Contas ligadas</h2>
+      <Card>
+        <SectionHeading title="Contas ligadas" className="mb-4" />
         {accounts.length === 0 ? (
-          <p className="muted">
+          <p className="text-muted">
             Nenhuma conta ligada. Sem conta podes usar o dry-run ou o modo manual de publicação.
           </p>
         ) : (
-          <ul className="checklist" style={{ marginBottom: 16 }}>
+          <CheckList className="mb-4">
             {accounts.map((a) => (
-              <li key={a.id} className="done">
-                <span className="mark">✓</span>
-                <strong>{a.display_name}</strong>&nbsp;— <code>{a.author_urn}</code> ({a.status})
-              </li>
+              <CheckItem key={a.id} done>
+                <strong>{a.display_name}</strong> — <code>{a.author_urn}</code> ({a.status})
+              </CheckItem>
             ))}
-          </ul>
+          </CheckList>
         )}
-        <button
-          className="btn"
+        <Button
           onClick={connectLinkedIn}
           disabled={!configured || authBusy || busy}
+          loading={authBusy}
+          icon={<Unplug aria-hidden />}
         >
           {authBusy ? "A aguardar autorização no browser…" : "Ligar conta LinkedIn"}
-        </button>
+        </Button>
         {!configured && (
-          <p className="muted" style={{ marginTop: 8 }}>
+          <p className="mt-2 text-[14px] text-muted">
             Guarda primeiro as credenciais da app LinkedIn acima.
           </p>
         )}
-      </div>
+      </Card>
     </div>
   );
 }

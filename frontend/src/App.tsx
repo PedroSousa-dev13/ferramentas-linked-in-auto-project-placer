@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { ArrowLeft } from "lucide-react";
+
 import { Nav } from "./components/Nav";
+import { Button, Card } from "./components/ui";
 import { navigate, useHashRoute } from "./lib/router";
 import { Config } from "./pages/Config";
 import { History } from "./pages/History";
@@ -10,15 +13,15 @@ import { Setup } from "./pages/Setup";
 
 function Placeholder({ route }: { route: string }) {
   return (
-    <div className="card">
-      <h2>Página em refactorização</h2>
-      <p className="muted">
+    <Card>
+      <h2 className="display text-[26px]">Página em refactorização</h2>
+      <p className="text-muted">
         A rota <code>{route}</code> fica disponível na fatia (d) do plano de interface (ADR-016).
       </p>
-      <button className="btn secondary" onClick={() => navigate("#/")}>
-        ← Voltar aos projetos
-      </button>
-    </div>
+      <Button variant="outline" onClick={() => navigate("#/")} icon={<ArrowLeft aria-hidden />}>
+        Voltar aos projetos
+      </Button>
+    </Card>
   );
 }
 
@@ -49,7 +52,7 @@ export default function App() {
   if (profileCount === null) {
     return (
       <main className="page">
-        <p>A carregar…</p>
+        <p className="text-muted">A carregar…</p>
       </main>
     );
   }

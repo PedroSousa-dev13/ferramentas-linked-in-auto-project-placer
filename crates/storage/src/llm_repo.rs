@@ -68,6 +68,29 @@ impl LlmProfileRepo {
         .map_err(|e| domain::DomainError::Storage(e.to_string()))?;
         row.map(ProfileRow::into_profile).transpose()
     }
+
+    /// `true` se existirem gerações associadas (bloqueia a remoção para não
+    /// violar a FK `generations.profile_id`).
+    pub async fn has_generations(&self, id: &Uuid) -> Result<bool, domain::DomainError> {
+        let row = sqlx::query_as::<_, ExistsRow>(
+            "SELECT EXISTS(SELECT 1 FROM generations WHERE profile_id = ?1) AS found",
+        )
+        .bind(id.to_string())
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| domain::DomainError::Storage(e.to_string()))?;
+        Ok(row.found)
+    }
+
+    /// Remove o perfil. Devolve `false` se não existir.
+    pub async fn delete(&self, id: &Uuid) -> Result<bool, domain::DomainError> {
+        let result = sqlx::query("DELETE FROM llm_profiles WHERE id = ?1")
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await
+            .map_err(|e| domain::DomainError::Storage(e.to_string()))?;
+        Ok(result.rows_affected() > 0)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -290,6 +313,11 @@ struct ProfileRow {
     pricing_json: String,
 }
 
+#[derive(Debug, FromRow)]
+struct ExistsRow {
+    found: bool,
+}
+
 impl ProfileRow {
     fn into_profile(self) -> Result<LlmProfile, domain::DomainError> {
         Ok(LlmProfile {
@@ -404,6 +432,43 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].key_alias, "llm-nim");
         assert_eq!(list[0].provider_kind, ProviderKind::OpenAiCompatible);
+    }
+
+    #[tokio::test]
+    async fn perfil_pode_ser_removido_e_atualizado() {
+        let repo = SqliteProjectRepo::connect("sqlite::memory:").await.unwrap();
+        let profiles = LlmProfileRepo::from_pool(repo.pool());
+        let id = new_id();
+        let profile = LlmProfile {
+            id,
+            name: "A".into(),
+            provider_kind: ProviderKind::Gemini,
+            base_url: None,
+            model: "m1".into(),
+            key_alias: "k".into(),
+            max_tokens: 1024,
+            temperature: 0.4,
+            pricing_json: "{}".into(),
+        };
+        profiles.upsert(&profile).await.unwrap();
+
+        // Atualizar: upsert com o mesmo id substitui os campos.
+        let edited = LlmProfile {
+            name: "A (editado)".into(),
+            model: "m2".into(),
+            ..profile.clone()
+        };
+        profiles.upsert(&edited).await.unwrap();
+        let got = profiles.get(&id).await.unwrap().unwrap();
+        assert_eq!(got.name, "A (editado)");
+        assert_eq!(got.model, "m2");
+
+        // Sem gerações associadas, a remoção é permitida.
+        assert!(!profiles.has_generations(&id).await.unwrap());
+        assert!(profiles.delete(&id).await.unwrap());
+        assert!(profiles.get(&id).await.unwrap().is_none());
+        // Remover de novo devolve false.
+        assert!(!profiles.delete(&id).await.unwrap());
     }
 
     #[tokio::test]

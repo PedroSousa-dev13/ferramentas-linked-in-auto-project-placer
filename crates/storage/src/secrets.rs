@@ -77,4 +77,17 @@ mod tests {
         store.delete("nvim-key").await.unwrap();
         assert!(store.get("nvim-key").await.is_err());
     }
+
+    /// Valida o backend real (Windows Credential Manager). Ignorado por defeito;
+    /// correr com `cargo test -p storage -- --ignored`.
+    #[tokio::test]
+    #[ignore = "toca no keyring real do sistema"]
+    async fn keyring_real_guarda_le_e_apaga() {
+        let store = KeyringSecretStore;
+        let alias = "f1-validacao-real";
+        store.put(alias, "segredo-de-teste").await.unwrap();
+        assert_eq!(store.get(alias).await.unwrap(), "segredo-de-teste");
+        store.delete(alias).await.unwrap();
+        assert!(store.get(alias).await.is_err());
+    }
 }

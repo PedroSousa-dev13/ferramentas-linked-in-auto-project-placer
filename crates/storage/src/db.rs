@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use domain::{DomainError, Project, RepoReference};
 use sqlx::FromRow;
-use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use uuid::Uuid;
 
 const MIGRATION: &str = include_str!("../migrations/0001_init.sql");
@@ -51,9 +51,16 @@ impl SqliteProjectRepo {
     }
 
     /// Cria o pool sem I/O, para uso no setup síncrono do Tauri.
+    ///
+    /// O sqlx NÃO cria o ficheiro por defeito (`create_if_missing = false`), pelo que
+    /// abrir um `app.db` inexistente falharia com `SQLITE_CANTOPEN` (code 14). Ativamos
+    /// `create_if_missing` para que o ficheiro seja criado na primeira execução.
     pub fn connect_lazy(url: &str) -> Result<Self, DomainError> {
-        let pool =
-            SqlitePool::connect_lazy(url).map_err(|e| DomainError::Storage(e.to_string()))?;
+        let options = url
+            .parse::<SqliteConnectOptions>()
+            .map_err(|e| DomainError::Storage(e.to_string()))?
+            .create_if_missing(true);
+        let pool = SqlitePool::connect_lazy_with(options);
         Ok(Self { pool })
     }
 
@@ -194,6 +201,21 @@ mod tests {
 
         let found = repo.find_by_path("C:/projetos/app").await.unwrap().unwrap();
         assert_eq!(found.display_name, "App");
+    }
+
+    #[tokio::test]
+    async fn connect_lazy_cria_o_ficheiro_se_nao_existir() {
+        // Regressão para "falha de persistência: ... (code: 14) unable to open
+        // database file": o sqlx NÃO cria o ficheiro por defeito, pelo que abrir um
+        // `app.db` inexistente falhava na primeira query (a migration).
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("app.db");
+        assert!(!db_path.exists());
+
+        let repo = SqliteProjectRepo::connect_lazy(&db_path.to_string_lossy()).unwrap();
+        repo.ensure_migrated().await.unwrap();
+
+        assert!(db_path.exists(), "app.db deveria ter sido criado");
     }
 
     #[tokio::test]

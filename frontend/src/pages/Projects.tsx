@@ -1,5 +1,19 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
+import { ArrowRight, FolderOpen, FolderPlus, ListTodo } from "lucide-react";
+
+import {
+  Button,
+  Card,
+  EmptyState,
+  Field,
+  Input,
+  Notice,
+  PageHero,
+  SectionHeading,
+  Select,
+} from "../components/ui";
 import { navigate } from "../lib/router";
 
 interface Project {
@@ -71,96 +85,115 @@ export function Projects() {
     }
   }
 
+  async function pickFolder() {
+    try {
+      const selected = await open({ directory: true, multiple: false });
+      if (typeof selected === "string" && selected) setPath(selected);
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
   return (
-    <div>
-      <h1>Projetos</h1>
-      <p className="muted">
-        Regista um projeto local ou um repo Git. Cada projeto tem o seu pipeline de post:
-        indexação → imagens → rascunho → publicação.
-      </p>
+    <div className="flex flex-col gap-6">
+      <PageHero
+        kicker="Projetos"
+        title="Os teus projetos"
+        body="Regista um projeto local ou um repo Git. Cada projeto tem o seu pipeline de post: indexação → imagens → rascunho → publicação."
+      />
 
-      {error && <div className="banner err">Erro: {error}</div>}
+      {error && <Notice tone="error">Erro: {error}</Notice>}
 
-      <div className="card">
-        <h2>Novo projeto</h2>
-        <div className="form-row">
-          <label className="field" style={{ flexBasis: 280 }}>
-            Caminho da pasta
-            <input
-              className="input"
-              value={path}
-              onChange={(e) => setPath(e.target.value)}
-              placeholder="C:\Users\...\meu-projeto"
-            />
-          </label>
-          <label className="field">
-            Nome (opcional)
-            <input
-              className="input"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={path || "meu-projeto"}
-            />
-          </label>
-          <label className="field">
-            Referência do post
-            <select className="input" value={refKind} onChange={(e) => setRefKind(e.target.value)}>
+      <Card>
+        <SectionHeading title="Novo projeto" className="mb-4" />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Caminho da pasta" className="sm:col-span-2">
+            <div className="flex gap-2">
+              <Input
+                value={path}
+                onChange={(e) => setPath(e.target.value)}
+                placeholder="C:\Users\...\meu-projeto"
+                className="flex-1"
+              />
+              <Button
+                variant="outline"
+                onClick={pickFolder}
+                icon={<FolderOpen aria-hidden />}
+                aria-label="Abrir explorador de pastas"
+                title="Abrir explorador de pastas"
+                className="shrink-0 px-3.5"
+              />
+            </div>
+          </Field>
+          <Field label="Nome (opcional)">
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={path || "meu-projeto"} />
+          </Field>
+          <Field label="Referência do post">
+            <Select value={refKind} onChange={(e) => setRefKind(e.target.value)}>
               <option value="local">Projeto local</option>
               <option value="remote">Repo Git</option>
               <option value="none">Sem referência</option>
-            </select>
-          </label>
+            </Select>
+          </Field>
           {refKind === "remote" && (
-            <label className="field">
-              URL do repositório
-              <input
-                className="input"
+            <Field label="URL do repositório" className="sm:col-span-2">
+              <Input
                 value={repoUrl}
                 onChange={(e) => setRepoUrl(e.target.value)}
                 placeholder="https://github.com/..."
               />
-            </label>
+            </Field>
           )}
-          <button className="btn" onClick={addProject} disabled={busy || !path.trim()}>
-            Adicionar
-          </button>
         </div>
-      </div>
+        <div className="mt-4">
+          <Button onClick={addProject} disabled={busy || !path.trim()} loading={busy} icon={<FolderPlus aria-hidden />}>
+            Adicionar
+          </Button>
+        </div>
+      </Card>
 
-      <div className="card">
-        <h2>Registados</h2>
+      <Card>
+        <SectionHeading title="Registados" className="mb-4" />
         {projects === null ? (
-          <p className="muted">A carregar…</p>
+          <p className="text-muted">A carregar…</p>
         ) : projects.length === 0 ? (
-          <p className="muted">Ainda não há projetos registados.</p>
+          <EmptyState
+            icon={<ListTodo aria-hidden />}
+            title="Ainda não há projetos"
+            body="Regista o primeiro projeto acima para arrancar o pipeline de post."
+          />
         ) : (
-          <ul className="checklist">
+          <ul className="flex flex-col gap-2">
             {projects.map((p) => (
-              <li key={p.id} className="done" style={{ justifyContent: "space-between" }}>
-                <span>
-                  <strong>{p.display_name}</strong>
-                  <br />
-                  <span className="muted" style={{ fontSize: 13 }}>
+              <li
+                key={p.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-sm)] bg-bun px-3.5 py-3"
+              >
+                <span className="min-w-0">
+                  <strong className="block truncate">{p.display_name}</strong>
+                  <span className="block truncate text-[13px] text-muted">
                     <code>{p.path}</code> · {refText(p.repo_ref)}
                   </span>
                 </span>
-                <span style={{ display: "inline-flex", gap: 8, flexShrink: 0 }}>
-                  <button
-                    className="btn secondary small"
+                <span className="flex shrink-0 gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
                     onClick={() => indexProject(p.id)}
                     disabled={busy || indexingId !== null}
+                    loading={indexingId === p.id}
                   >
-                    {indexingId === p.id ? "A indexar…" : "Indexar"}
-                  </button>
-                  <button className="btn small" onClick={() => navigate(`#/post/${p.id}`)}>
-                    Abrir pipeline →
-                  </button>
+                    Indexar
+                  </Button>
+                  <Button size="sm" onClick={() => navigate(`#/post/${p.id}`)} iconRight={<ArrowRight aria-hidden />}>
+                    Pipeline
+                  </Button>
                 </span>
               </li>
             ))}
           </ul>
         )}
-      </div>
+      </Card>
     </div>
   );
 }

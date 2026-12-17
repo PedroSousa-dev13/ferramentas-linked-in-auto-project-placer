@@ -1,10 +1,14 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { Save } from "lucide-react";
+
+import { Button, Field, Input, Select } from "./ui";
 
 export interface LlmProfileInfo {
   id: string;
   name: string;
   provider_kind: string;
+  base_url: string | null;
   model: string;
 }
 
@@ -64,17 +68,40 @@ const PRESETS: Preset[] = [
   },
 ];
 
+/** Perfil a editar (modo edição); `undefined` = criação. */
+interface EditableProfile {
+  id: string;
+  name: string;
+  provider_kind: string;
+  base_url: string | null;
+  model: string;
+}
+
+function presetFor(profile: EditableProfile | undefined): string {
+  if (!profile) return "nim";
+  if (profile.provider_kind === "anthropic") return "anthropic";
+  if (profile.provider_kind === "gemini") return "gemini";
+  if (profile.provider_kind === "openai_compatible" && !profile.base_url) return "openai";
+  return "custom";
+}
+
 export function LlmProfileForm({
+  profile,
   onSaved,
+  onCancel,
   onError,
 }: {
+  /** Quando presente, o form edita este perfil em vez de criar um novo. */
+  profile?: EditableProfile;
   onSaved: () => void;
+  onCancel?: () => void;
   onError: (message: string) => void;
 }) {
-  const [presetId, setPresetId] = useState("nim");
-  const [pName, setPName] = useState("");
-  const [pBase, setPBase] = useState("");
-  const [pModel, setPModel] = useState("");
+  const editing = profile !== undefined;
+  const [presetId, setPresetId] = useState(() => presetFor(profile));
+  const [pName, setPName] = useState(profile?.name ?? "");
+  const [pBase, setPBase] = useState(profile?.base_url ?? "");
+  const [pModel, setPModel] = useState(profile?.model ?? "");
   const [pKey, setPKey] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -83,16 +110,24 @@ export function LlmProfileForm({
   async function saveProfile() {
     setBusy(true);
     try {
-      await invoke("save_llm_profile", {
-        name: preset.custom ? pName : preset.label,
-        providerKind: preset.kind,
-        baseUrl: preset.custom ? pBase.trim() || null : preset.baseUrl,
-        model: pModel,
-        key: pKey,
-      });
-      setPName("");
-      setPBase("");
-      setPModel("");
+      if (editing && profile) {
+        await invoke("update_llm_profile", {
+          profileId: profile.id,
+          name: preset.custom ? pName : preset.label,
+          providerKind: preset.kind,
+          baseUrl: preset.custom ? pBase.trim() || null : preset.baseUrl,
+          model: pModel,
+          key: pKey, // vazio => mantém a chave atual
+        });
+      } else {
+        await invoke("save_llm_profile", {
+          name: preset.custom ? pName : preset.label,
+          providerKind: preset.kind,
+          baseUrl: preset.custom ? pBase.trim() || null : preset.baseUrl,
+          model: pModel,
+          key: pKey,
+        });
+      }
       setPKey("");
       onSaved();
     } catch (e) {
@@ -103,72 +138,53 @@ export function LlmProfileForm({
   }
 
   return (
-    <div>
-      <div className="form-row">
-        <label className="field">
-          Provider
-          <select
-            className="input"
-            value={presetId}
-            onChange={(e) => setPresetId(e.target.value)}
-          >
+    <div className="flex flex-col gap-4">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Provider">
+          <Select value={presetId} onChange={(e) => setPresetId(e.target.value)}>
             {PRESETS.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.label}
               </option>
             ))}
-          </select>
-        </label>
+          </Select>
+        </Field>
         {preset.custom && (
-          <label className="field">
-            Nome
-            <input
-              className="input"
-              value={pName}
-              onChange={(e) => setPName(e.target.value)}
-              placeholder="Ex.: Ollama local"
-            />
-          </label>
+          <Field label="Nome">
+            <Input value={pName} onChange={(e) => setPName(e.target.value)} placeholder="Ex.: Ollama local" />
+          </Field>
         )}
         {preset.custom && (
-          <label className="field">
-            Endpoint (Base URL)
-            <input
-              className="input"
-              value={pBase}
-              onChange={(e) => setPBase(e.target.value)}
-              placeholder="https://…/v1"
-            />
-          </label>
+          <Field label="Endpoint (Base URL)">
+            <Input value={pBase} onChange={(e) => setPBase(e.target.value)} placeholder="https://…о?/v1" />
+          </Field>
         )}
-        <label className="field">
-          Modelo
-          <input
-            className="input"
-            value={pModel}
-            onChange={(e) => setPModel(e.target.value)}
-            placeholder={preset.modelHint}
-          />
-        </label>
-        <label className="field">
-          Chave API
-          <input
-            className="input"
+        <Field label="Modelo">
+          <Input value={pModel} onChange={(e) => setPModel(e.target.value)} placeholder={preset.modelHint} />
+        </Field>
+        <Field label={editing ? "Chave API (deixa vazio para manter)" : "Chave API"} className="sm:col-span-2">
+          <Input
             type="password"
             value={pKey}
             onChange={(e) => setPKey(e.target.value)}
-            placeholder={preset.kind === "anthropic" ? "sk-ant-…" : "nvapi-… / sk-…"}
+            placeholder={editing ? "•••••••• (inalterada)" : preset.kind === "anthropic" ? "sk-ant-…в?" : "nvapi-…о? / sk-…в?"}
           />
-        </label>
+        </Field>
       </div>
-      <div style={{ marginTop: 14 }}>
-        <button
-          className="btn"
+      <div className="flex flex-wrap gap-2">
+        <Button
           onClick={saveProfile}
-          disabled={busy || !pModel || !pKey || (preset.custom && (!pName || !pBase.trim()))}
+          loading={busy}
+          disabled={!pModel || (!editing && !pKey) || (preset.custom && (!pName || !pBase.trim()))}
+          icon={<Save aria-hidden />}
         >
-          Guardar perfil
-        </button>
+          {editing ? "Guardar alterações" : "Guardar perfil"}
+        </Button>
+        {editing && onCancel && (
+          <Button variant="ghost" onClick={onCancel}>
+            Cancelar
+          </Button>
+        )}
       </div>
     </div>
   );
