@@ -1,0 +1,24 @@
+# Configuração mínima do cargo-deny: licenças e duplicados.
+# Os advisories de segurança são verificados pelo cargo audit (passo separado no CI).
+# Referência: https://embarkstudios.github.io/cargo-deny/
+
+[licenses]
+version = 2
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception", # target-lexicon (via system-deps/gtk no Linux)
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "MIT",
+    "MPL-2.0",
+    "NCSA", # libfuzzer-sys (via rav1e/ravif/image, apenas dev)
+    "Unicode-3.0", # crates ICU (idna/url) e unicode-ident
+    "Zlib",
+]
+
+[bans]
+# Duplicados vêm de dependências transitivas (21 crates com múltiplas versões
+# no Cargo.lock atual); unificar exige atualizações de deps — decisão do dono.
+# Fica como aviso visível no log do CI em vez de bloquear todos os PRs.
+multiple-versions = "warn"
