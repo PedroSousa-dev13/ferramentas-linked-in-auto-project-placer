@@ -72,7 +72,14 @@ async fn handle(mut stream: TcpStream, root: &Path) -> std::io::Result<()> {
     let request = String::from_utf8_lossy(&buf[..read]).into_owned();
     let mut parts = request.split_whitespace();
     let (Some(method), Some(target)) = (parts.next(), parts.next()) else {
-        return respond(&mut stream, 400, "text/plain; charset=utf-8", b"pedido invalido".to_vec(), false).await;
+        return respond(
+            &mut stream,
+            400,
+            "text/plain; charset=utf-8",
+            b"pedido invalido".to_vec(),
+            false,
+        )
+        .await;
     };
     let head_only = method == "HEAD";
     let (status, content_type, body) = match method {
@@ -169,7 +176,9 @@ fn percent_decode(raw: &str) -> Option<String> {
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
-            b'%' if i + 2 < bytes.len() && bytes[i + 1].is_ascii_hexdigit() && bytes[i + 2].is_ascii_hexdigit() =>
+            b'%' if i + 2 < bytes.len()
+                && bytes[i + 1].is_ascii_hexdigit()
+                && bytes[i + 2].is_ascii_hexdigit() =>
             {
                 out.push((hex(bytes[i + 1])? << 4) | hex(bytes[i + 2])?);
                 i += 3;
@@ -193,11 +202,7 @@ fn hex(byte: u8) -> Option<u8> {
 }
 
 fn not_found() -> Response {
-    (
-        404,
-        "text/plain; charset=utf-8",
-        b"nao encontrado".to_vec(),
-    )
+    (404, "text/plain; charset=utf-8", b"nao encontrado".to_vec())
 }
 
 fn content_type(path: &Path) -> &'static str {

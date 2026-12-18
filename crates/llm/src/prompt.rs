@@ -214,7 +214,10 @@ mod tests {
             .find(|l| l.starts_with("===FIM_DADOS_DO_PROJETO_"))
             .expect("marcador de fim verdadeiro");
         let nonce = close.trim_start_matches("===FIM_DADOS_DO_PROJETO_");
-        assert!(nonce.len() >= 12, "nonce longo o suficiente para não ser adivinhado");
+        assert!(
+            nonce.len() >= 12,
+            "nonce longo o suficiente para não ser adivinhado"
+        );
         assert!(nonce.chars().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(close, "===FIM_DADOS_DO_PROJETO===");
         // O marcador verdadeiro vem DEPOIS do texto do projeto (que contém o falso).
@@ -225,7 +228,10 @@ mod tests {
     fn prompt_tem_regras_de_formulacao() {
         let (snapshot, confirmed, profile) = fixture();
         let request = build_request(&snapshot, &confirmed, &profile, "t", "pt-pt", "D", None);
-        assert!(request.system.contains("200"), "limite do hook para o corte do LinkedIn");
+        assert!(
+            request.system.contains("200"),
+            "limite do hook para o corte do LinkedIn"
+        );
         assert!(request.system.contains("400 a 1200"), "limite do body");
         assert!(request.system.contains("hashtags"));
     }

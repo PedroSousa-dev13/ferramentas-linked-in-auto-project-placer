@@ -1,7 +1,7 @@
-﻿use std::path::{Path, PathBuf};
-use std::process::Stdio;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt as _;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 use chrono::Utc;
 use domain::DomainError;
@@ -43,17 +43,14 @@ impl DevServer {
         // `.cmd`, que o CreateProcess nÃ£o resolve ("program not found"); nesse caso
         // (NotFound) repetimos via `cmd /C`. O comando continua a ser o confirmado pelo
         // utilizador (gate G2 / ADR-008) â€” `cmd /C` Ã© sÃ³ o mecanismo para achar o `.cmd`.
-        let child = match spawn_command(working_dir, &stdout_log, &stderr_log, program, args, false) {
+        let child = match spawn_command(working_dir, &stdout_log, &stderr_log, program, args, false)
+        {
             Ok(child) => child,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && cfg!(windows) => spawn_command(
-                working_dir,
-                &stdout_log,
-                &stderr_log,
-                program,
-                args,
-                true,
-            )
-            .map_err(|e| DomainError::Capture(format!("nÃ£o foi possÃ­vel arrancar {program}: {e}")))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && cfg!(windows) => {
+                spawn_command(working_dir, &stdout_log, &stderr_log, program, args, true).map_err(
+                    |e| DomainError::Capture(format!("nÃ£o foi possÃ­vel arrancar {program}: {e}")),
+                )?
+            }
             Err(e) => {
                 return Err(DomainError::Capture(format!(
                     "nÃ£o foi possÃ­vel arrancar {program}: {e}"
@@ -105,17 +102,26 @@ impl DevServer {
         let pid = self.child.id();
         let _ = self.child.kill().await;
         if let Some(pid) = pid {
-            let _ = hidden_tokio(kill_no_window(Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()])))
-                .status()
-                .await;
+            let _ = hidden_tokio(kill_no_window(Command::new("taskkill").args([
+                "/T",
+                "/F",
+                "/PID",
+                &pid.to_string(),
+            ])))
+            .status()
+            .await;
         }
         if let Some(port) = self.port
             && let Some(listener) = listener_pid(port)
             && Some(listener) != pid
         {
-            let _ = hidden_tokio(kill_no_window(Command::new("taskkill").args(["/F", "/PID", &listener.to_string()])))
-                .status()
-                .await;
+            let _ = hidden_tokio(kill_no_window(Command::new("taskkill").args([
+                "/F",
+                "/PID",
+                &listener.to_string(),
+            ])))
+            .status()
+            .await;
         }
         Ok(())
     }
@@ -166,10 +172,12 @@ pub async fn probe_ready(url: &str, timeout_secs: u64) -> Result<(), DomainError
 
 /// Portas de dev mais comuns, para auto-detetar a URL quando o utilizador nÃ£o a indica.
 pub fn default_candidates() -> Vec<String> {
-    [5173, 4173, 3000, 3001, 8080, 8000, 4200, 4321, 5000, 8001, 8888, 9000]
-        .into_iter()
-        .map(|port| format!("http://localhost:{port}"))
-        .collect()
+    [
+        5173, 4173, 3000, 3001, 8080, 8000, 4200, 4321, 5000, 8001, 8888, 9000,
+    ]
+    .into_iter()
+    .map(|port| format!("http://localhost:{port}"))
+    .collect()
 }
 
 /// Corre as candidatas atÃ© uma responder 2xx â€” auto-detetar onde o projeto serviu.
@@ -217,7 +225,9 @@ pub fn listening_ports() -> std::collections::BTreeSet<u16> {
 
 /// PID do processo que escuta numa porta (Windows: `netstat -ano`), se existir.
 pub fn listener_pid(port: u16) -> Option<u32> {
-    let out = hidden_std(std::process::Command::new("netstat").arg("-ano")).output().ok()?;
+    let out = hidden_std(std::process::Command::new("netstat").arg("-ano"))
+        .output()
+        .ok()?;
     let needle = format!(":{port}");
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         let cols: Vec<&str> = line.split_whitespace().collect();
@@ -304,9 +314,7 @@ pub fn url_from_log(path: &std::path::Path) -> Option<String> {
         while let Some(idx) = rest.find(&format!("http://{host}")) {
             let tail = &rest[idx..];
             // A URL vai atÃ© ao primeiro espaÃ§o/newline/caractere de controlo.
-            let end = tail
-                .find(|c: char| c.is_whitespace())
-                .unwrap_or(tail.len());
+            let end = tail.find(|c: char| c.is_whitespace()).unwrap_or(tail.len());
             let candidate = &tail[..end];
             // Tem de ter porta; se nÃ£o tiver, nÃ£o serve nada.
             let after = &candidate[format!("http://{host}").len()..];
@@ -354,7 +362,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("capture-test.log");
         std::fs::write(&path, "- Local:        http://localhost:3000\n").unwrap();
-        assert_eq!(url_from_log(&path).as_deref(), Some("http://localhost:3000"));
+        assert_eq!(
+            url_from_log(&path).as_deref(),
+            Some("http://localhost:3000")
+        );
     }
 
     #[test]

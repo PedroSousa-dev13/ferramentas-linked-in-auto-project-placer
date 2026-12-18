@@ -48,7 +48,10 @@ pub fn detect_routes(root: &Path) -> Vec<String> {
 
         // Router em código (React Router / Vue Router) — só ficheiros de código, com limite de tamanho.
         if CODE_EXTS.iter().any(|e| lower.ends_with(e))
-            && path.metadata().map(|m| m.len() < 1_000_000).unwrap_or(false)
+            && path
+                .metadata()
+                .map(|m| m.len() < 1_000_000)
+                .unwrap_or(false)
             && let Ok(content) = std::fs::read_to_string(path)
         {
             for cap in route_re().captures_iter(&content) {

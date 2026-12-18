@@ -614,7 +614,10 @@ fn parse_viewports(values: Vec<String>) -> Result<Vec<Viewport>, String> {
 }
 
 #[tauri::command]
-async fn detect_routes(project_id: String, state: State<'_, AppState>) -> Result<Vec<String>, String> {
+async fn detect_routes(
+    project_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
     ensure_ready(&state).await?;
     let id = Uuid::parse_str(&project_id).map_err(|e| e.to_string())?;
     let project = state
@@ -623,7 +626,9 @@ async fn detect_routes(project_id: String, state: State<'_, AppState>) -> Result
         .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "projeto não encontrado".to_string())?;
-    Ok(git_index::detect_routes(std::path::Path::new(&project.path)))
+    Ok(git_index::detect_routes(std::path::Path::new(
+        &project.path,
+    )))
 }
 
 #[tauri::command]

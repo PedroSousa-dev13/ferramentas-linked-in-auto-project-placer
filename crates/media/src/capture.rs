@@ -111,7 +111,10 @@ pub async fn prepare_server(
             let reason = if died {
                 "o comando de arranque terminou sozinho (comando errado?)".to_owned()
             } else {
-                format!("nenhuma porta respondeu em {timeout_secs}s ({})", candidates.join(", "))
+                format!(
+                    "nenhuma porta respondeu em {timeout_secs}s ({})",
+                    candidates.join(", ")
+                )
             };
             Err(DomainError::Capture(format!(
                 "{reason}\n\n--- últimas linhas do arranque do projeto ---\n{tail}"
@@ -147,7 +150,8 @@ pub async fn run_to_completion(
     )
     .await
     {
-        Ok(res) => res.map_err(|e| DomainError::Capture(format!("não foi possível correr {program}: {e}")))?,
+        Ok(res) => res
+            .map_err(|e| DomainError::Capture(format!("não foi possível correr {program}: {e}")))?,
         Err(_) => {
             return Err(DomainError::Capture(format!(
                 "o comando {program} excedeu {max_secs}s e foi interrompido"

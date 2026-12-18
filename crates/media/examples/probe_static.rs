@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use domain::Viewport;
-use media::{find_browser, run_to_completion, screenshot_pages, StaticSite};
+use media::{StaticSite, find_browser, run_to_completion, screenshot_pages};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

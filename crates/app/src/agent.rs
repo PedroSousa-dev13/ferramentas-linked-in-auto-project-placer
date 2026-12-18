@@ -120,12 +120,17 @@ pub async fn run_capture_agent(
         .iter()
         .map(|(name, cmd)| format!("{name}: {cmd}"))
         .collect();
-    let static_output = facts.static_dir.map(|dir| format!("{dir}/ (existe)")).or_else(|| {
-        facts
-            .build_script
-            .as_ref()
-            .map(|script| format!("{} run {script} constrói o output estático", facts.package_manager))
-    });
+    let static_output = facts
+        .static_dir
+        .map(|dir| format!("{dir}/ (existe)"))
+        .or_else(|| {
+            facts.build_script.as_ref().map(|script| {
+                format!(
+                    "{} run {script} constrói o output estático",
+                    facts.package_manager
+                )
+            })
+        });
 
     let log = AgentLog::create(data_dir);
     let deadline = Instant::now() + Duration::from_secs(TOTAL_BUDGET_SECS);
@@ -181,17 +186,47 @@ pub async fn run_capture_agent(
             attempt += 1;
             total += 1;
             let command = format!("servir {dir}/ localmente");
-            record(attempt, total, command.clone(), "static", "projeto sem servidor de dev; output servível em disco".into(), "running", String::new());
+            record(
+                attempt,
+                total,
+                command.clone(),
+                "static",
+                "projeto sem servidor de dev; output servível em disco".into(),
+                "running",
+                String::new(),
+            );
             match serve_static(root, dir).await {
                 Ok((site, url)) => {
-                    record(attempt, total, command.clone(), "static", "projeto sem servidor de dev; output servível em disco".into(), "ok", format!("a servir em {url}"));
-                    steps.push(TriedStep { command, outcome: format!("servido em {url}") });
+                    record(
+                        attempt,
+                        total,
+                        command.clone(),
+                        "static",
+                        "projeto sem servidor de dev; output servível em disco".into(),
+                        "ok",
+                        format!("a servir em {url}"),
+                    );
+                    steps.push(TriedStep {
+                        command,
+                        outcome: format!("servido em {url}"),
+                    });
                     base_url = Some(url);
                     server = Some(Servable::Static(site));
                 }
                 Err(e) => {
-                    record(attempt, total, command.clone(), "static", "projeto sem servidor de dev".into(), "failed", e.to_string());
-                    steps.push(TriedStep { command, outcome: format!("falhou: {e}") });
+                    record(
+                        attempt,
+                        total,
+                        command.clone(),
+                        "static",
+                        "projeto sem servidor de dev".into(),
+                        "failed",
+                        e.to_string(),
+                    );
+                    steps.push(TriedStep {
+                        command,
+                        outcome: format!("falhou: {e}"),
+                    });
                     static_route_tried = true;
                 }
             }
@@ -204,35 +239,87 @@ pub async fn run_capture_agent(
                 script.clone(),
             ];
             let label = command.join(" ");
-            record(attempt, total, label.clone(), "install", "o output estático ainda não existe; o build cria-o".into(), "running", String::new());
+            record(
+                attempt,
+                total,
+                label.clone(),
+                "install",
+                "o output estático ainda não existe; o build cria-o".into(),
+                "running",
+                String::new(),
+            );
             build_tried = true;
             match media::run_to_completion(&command, &project.path, COMMAND_TIMEOUT_SECS).await {
                 Ok(out) => match git_index::existing_static_dir(root) {
                     Some(dir) => match serve_static(root, dir).await {
                         Ok((site, url)) => {
-                            record(attempt, total, label.clone(), "static", "output construído e servido localmente".into(), "ok", format!("a servir em {url}"));
-                            steps.push(TriedStep { command: label, outcome: format!("construiu o output e serviu {dir}/ em {url}") });
+                            record(
+                                attempt,
+                                total,
+                                label.clone(),
+                                "static",
+                                "output construído e servido localmente".into(),
+                                "ok",
+                                format!("a servir em {url}"),
+                            );
+                            steps.push(TriedStep {
+                                command: label,
+                                outcome: format!("construiu o output e serviu {dir}/ em {url}"),
+                            });
                             base_url = Some(url);
                             server = Some(Servable::Static(site));
                         }
                         Err(e) => {
-                            record(attempt, total, label.clone(), "static", "output construído".into(), "failed", e.to_string());
-                            steps.push(TriedStep { command: label, outcome: format!("construiu o output mas não serviu: {e}") });
+                            record(
+                                attempt,
+                                total,
+                                label.clone(),
+                                "static",
+                                "output construído".into(),
+                                "failed",
+                                e.to_string(),
+                            );
+                            steps.push(TriedStep {
+                                command: label,
+                                outcome: format!("construiu o output mas não serviu: {e}"),
+                            });
                             static_route_tried = true;
                         }
                     },
                     None => {
                         let detail = "o build correu mas não produziu pasta servível (dist/, build/, out/, public/, docs/)".to_string();
-                        record(attempt, total, label.clone(), "install", "build do output estático".into(), "ok", detail.clone());
-                        steps.push(TriedStep { command: label.clone(), outcome: detail.clone() });
+                        record(
+                            attempt,
+                            total,
+                            label.clone(),
+                            "install",
+                            "build do output estático".into(),
+                            "ok",
+                            detail.clone(),
+                        );
+                        steps.push(TriedStep {
+                            command: label.clone(),
+                            outcome: detail.clone(),
+                        });
                         last_command = Some(label);
                         last_output = Some(out);
                         last_error = Some(detail);
                     }
                 },
                 Err(e) => {
-                    record(attempt, total, label.clone(), "install", "build do output estático".into(), "failed", e.to_string());
-                    steps.push(TriedStep { command: label.clone(), outcome: format!("falhou: {e}") });
+                    record(
+                        attempt,
+                        total,
+                        label.clone(),
+                        "install",
+                        "build do output estático".into(),
+                        "failed",
+                        e.to_string(),
+                    );
+                    steps.push(TriedStep {
+                        command: label.clone(),
+                        outcome: format!("falhou: {e}"),
+                    });
                     last_command = Some(label);
                     last_error = Some(e.to_string());
                 }
@@ -286,14 +373,33 @@ pub async fn run_capture_agent(
                 );
                 last_error = Some(detail.clone());
                 last_command = Some(turn.command.join(" "));
-                steps.push(TriedStep { command: turn.command.join(" "), outcome: format!("recusado: {detail}") });
-                record(attempt, total, turn.command.join(" "), kind_label(turn.kind), turn.why.clone(), "failed", detail);
+                steps.push(TriedStep {
+                    command: turn.command.join(" "),
+                    outcome: format!("recusado: {detail}"),
+                });
+                record(
+                    attempt,
+                    total,
+                    turn.command.join(" "),
+                    kind_label(turn.kind),
+                    turn.why.clone(),
+                    "failed",
+                    detail,
+                );
                 continue;
             }
 
             let kind = kind_label(turn.kind);
             let label = turn.command.join(" ");
-            record(attempt, total, label.clone(), kind, turn.why.clone(), "running", String::new());
+            record(
+                attempt,
+                total,
+                label.clone(),
+                kind,
+                turn.why.clone(),
+                "running",
+                String::new(),
+            );
 
             match turn.action {
                 llm::AgentAction::Run => {
@@ -304,7 +410,13 @@ pub async fn run_capture_agent(
                             if is_build_command(&turn.command, &facts) {
                                 build_tried = true;
                             }
-                            match media::run_to_completion(&turn.command, &project.path, COMMAND_TIMEOUT_SECS).await {
+                            match media::run_to_completion(
+                                &turn.command,
+                                &project.path,
+                                COMMAND_TIMEOUT_SECS,
+                            )
+                            .await
+                            {
                                 Ok(out) => {
                                     last_output = Some(out);
                                     ("ok", "concluído".to_owned())
@@ -316,7 +428,14 @@ pub async fn run_capture_agent(
                             }
                         }
                         llm::CommandKind::Server => {
-                            match media::prepare_server(&turn.command, &project.path, data_dir, SERVER_TIMEOUT_SECS).await {
+                            match media::prepare_server(
+                                &turn.command,
+                                &project.path,
+                                data_dir,
+                                SERVER_TIMEOUT_SECS,
+                            )
+                            .await
+                            {
                                 Ok((srv, url)) => {
                                     server = Some(Servable::Dev(Box::new(srv)));
                                     base_url = Some(url.clone());
@@ -330,8 +449,19 @@ pub async fn run_capture_agent(
                             }
                         }
                     };
-                    steps.push(TriedStep { command: label.clone(), outcome: outcome_of(status, &detail) });
-                    record(attempt, total, label, kind, turn.why, status, tail_lines(&detail, 3));
+                    steps.push(TriedStep {
+                        command: label.clone(),
+                        outcome: outcome_of(status, &detail),
+                    });
+                    record(
+                        attempt,
+                        total,
+                        label,
+                        kind,
+                        turn.why,
+                        status,
+                        tail_lines(&detail, 3),
+                    );
                     if base_url.is_some() {
                         break;
                     }
@@ -343,17 +473,36 @@ pub async fn run_capture_agent(
                         if let Some(port) = turn.port {
                             base_url = Some(format!("http://localhost:{port}"));
                         }
-                        steps.push(TriedStep { command: "capturar as páginas".into(), outcome: "servidor a correr".into() });
+                        steps.push(TriedStep {
+                            command: "capturar as páginas".into(),
+                            outcome: "servidor a correr".into(),
+                        });
                         break;
                     }
-                    let detail = "agente pediu captura sem servidor pronto — inicia o servidor primeiro".to_string();
+                    let detail =
+                        "agente pediu captura sem servidor pronto — inicia o servidor primeiro"
+                            .to_string();
                     last_error = Some(detail.clone());
-                    steps.push(TriedStep { command: "capturar as páginas".into(), outcome: detail.clone() });
+                    steps.push(TriedStep {
+                        command: "capturar as páginas".into(),
+                        outcome: detail.clone(),
+                    });
                     record(attempt, total, label, kind, turn.why, "failed", detail);
                 }
                 llm::AgentAction::GiveUp => {
-                    steps.push(TriedStep { command: "o agente desistiu".into(), outcome: turn.why.clone() });
-                    record(attempt, total, "o agente desistiu".into(), "give_up", turn.why.clone(), "give_up", String::new());
+                    steps.push(TriedStep {
+                        command: "o agente desistiu".into(),
+                        outcome: turn.why.clone(),
+                    });
+                    record(
+                        attempt,
+                        total,
+                        "o agente desistiu".into(),
+                        "give_up",
+                        turn.why.clone(),
+                        "give_up",
+                        String::new(),
+                    );
                     break;
                 }
             }
@@ -362,23 +511,54 @@ pub async fn run_capture_agent(
 
     // === Escada determinista (2): vias que ficaram por tentar (o LLM pode ter
     // construído o output entretanto; um projeto web pode ter dist/ esquecido). ===
-    if base_url.is_none() && !static_route_tried
+    if base_url.is_none()
+        && !static_route_tried
         && let Some(dir) = git_index::existing_static_dir(root)
     {
         attempt += 1;
         total += 1;
         let command = format!("servir {dir}/ localmente");
-        record(attempt, total, command.clone(), "static", "output servível encontrado em disco".into(), "running", String::new());
+        record(
+            attempt,
+            total,
+            command.clone(),
+            "static",
+            "output servível encontrado em disco".into(),
+            "running",
+            String::new(),
+        );
         match serve_static(root, dir).await {
             Ok((site, url)) => {
-                record(attempt, total, command.clone(), "static", "output servível encontrado em disco".into(), "ok", format!("a servir em {url}"));
-                steps.push(TriedStep { command, outcome: format!("servido em {url}") });
+                record(
+                    attempt,
+                    total,
+                    command.clone(),
+                    "static",
+                    "output servível encontrado em disco".into(),
+                    "ok",
+                    format!("a servir em {url}"),
+                );
+                steps.push(TriedStep {
+                    command,
+                    outcome: format!("servido em {url}"),
+                });
                 base_url = Some(url);
                 server = Some(Servable::Static(site));
             }
             Err(e) => {
-                record(attempt, total, command.clone(), "static", "output servível encontrado em disco".into(), "failed", e.to_string());
-                steps.push(TriedStep { command, outcome: format!("falhou: {e}") });
+                record(
+                    attempt,
+                    total,
+                    command.clone(),
+                    "static",
+                    "output servível encontrado em disco".into(),
+                    "failed",
+                    e.to_string(),
+                );
+                steps.push(TriedStep {
+                    command,
+                    outcome: format!("falhou: {e}"),
+                });
             }
         }
     }
@@ -394,31 +574,83 @@ pub async fn run_capture_agent(
             script.clone(),
         ];
         let label = command.join(" ");
-        record(attempt, total, label.clone(), "install", "construir o output estático e servir".into(), "running", String::new());
+        record(
+            attempt,
+            total,
+            label.clone(),
+            "install",
+            "construir o output estático e servir".into(),
+            "running",
+            String::new(),
+        );
         match media::run_to_completion(&command, &project.path, COMMAND_TIMEOUT_SECS).await {
             Ok(_) => {
                 if let Some(dir) = git_index::existing_static_dir(root) {
                     match serve_static(root, dir).await {
                         Ok((site, url)) => {
-                            record(attempt, total, label.clone(), "static", "output construído e servido localmente".into(), "ok", format!("a servir em {url}"));
-                            steps.push(TriedStep { command: label, outcome: format!("construiu o output e serviu {dir}/ em {url}") });
+                            record(
+                                attempt,
+                                total,
+                                label.clone(),
+                                "static",
+                                "output construído e servido localmente".into(),
+                                "ok",
+                                format!("a servir em {url}"),
+                            );
+                            steps.push(TriedStep {
+                                command: label,
+                                outcome: format!("construiu o output e serviu {dir}/ em {url}"),
+                            });
                             base_url = Some(url);
                             server = Some(Servable::Static(site));
                         }
                         Err(e) => {
-                            record(attempt, total, label.clone(), "static", "output construído".into(), "failed", e.to_string());
-                            steps.push(TriedStep { command: label, outcome: format!("construiu o output mas não serviu: {e}") });
+                            record(
+                                attempt,
+                                total,
+                                label.clone(),
+                                "static",
+                                "output construído".into(),
+                                "failed",
+                                e.to_string(),
+                            );
+                            steps.push(TriedStep {
+                                command: label,
+                                outcome: format!("construiu o output mas não serviu: {e}"),
+                            });
                         }
                     }
                 } else {
                     let detail = "o build correu mas não produziu pasta servível (dist/, build/, out/, public/, docs/)".to_string();
-                    record(attempt, total, label.clone(), "install", "construir o output estático".into(), "ok", detail.clone());
-                    steps.push(TriedStep { command: label, outcome: detail });
+                    record(
+                        attempt,
+                        total,
+                        label.clone(),
+                        "install",
+                        "construir o output estático".into(),
+                        "ok",
+                        detail.clone(),
+                    );
+                    steps.push(TriedStep {
+                        command: label,
+                        outcome: detail,
+                    });
                 }
             }
             Err(e) => {
-                record(attempt, total, label.clone(), "install", "construir o output estático".into(), "failed", e.to_string());
-                steps.push(TriedStep { command: label, outcome: format!("falhou: {e}") });
+                record(
+                    attempt,
+                    total,
+                    label.clone(),
+                    "install",
+                    "construir o output estático".into(),
+                    "failed",
+                    e.to_string(),
+                );
+                steps.push(TriedStep {
+                    command: label,
+                    outcome: format!("falhou: {e}"),
+                });
             }
         }
     }
@@ -491,7 +723,10 @@ async fn finish_capture(
 }
 
 /// Serve uma pasta de output estático do projeto em localhost.
-async fn serve_static(root: &Path, dir: &str) -> Result<(media::StaticSite, String), domain::DomainError> {
+async fn serve_static(
+    root: &Path,
+    dir: &str,
+) -> Result<(media::StaticSite, String), domain::DomainError> {
     media::StaticSite::serve(&root.join(dir)).await
 }
 
@@ -553,7 +788,10 @@ fn tail_lines(text: &str, lines: usize) -> String {
 fn script_name_of(command: &[String]) -> Option<&str> {
     let prog = command.first()?.as_str();
     let is_manager = matches!(
-        prog.rsplit(['/', '\\']).next().unwrap_or(prog).trim_end_matches(".cmd"),
+        prog.rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(prog)
+            .trim_end_matches(".cmd"),
         "npm" | "bun" | "pnpm" | "yarn"
     );
     if is_manager && command.get(1).map(|s| s.as_str()) == Some("run") {
@@ -569,7 +807,6 @@ mod tests {
     fn cmd(parts: &[&str]) -> Vec<String> {
         parts.iter().map(|s| s.to_string()).collect()
     }
-
 
     #[test]
     fn reconhece_script_de_npm_run() {
@@ -609,11 +846,23 @@ mod tests {
     #[test]
     fn mensagem_de_desistida_tem_tipo_passos_e_recomendacao() {
         let steps = vec![
-            TriedStep { command: "npm run dev".into(), outcome: "recusado: o script \"dev\" não existe (disponíveis: build)".into() },
-            TriedStep { command: "npm run build".into(), outcome: "concluído, construiu dist/ e serviu em http://127.0.0.1:54321".into() },
-            TriedStep { command: "o agente desistiu".into(), outcome: "não há servidor web neste projeto".into() },
+            TriedStep {
+                command: "npm run dev".into(),
+                outcome: "recusado: o script \"dev\" não existe (disponíveis: build)".into(),
+            },
+            TriedStep {
+                command: "npm run build".into(),
+                outcome: "concluído, construiu dist/ e serviu em http://127.0.0.1:54321".into(),
+            },
+            TriedStep {
+                command: "o agente desistiu".into(),
+                outcome: "não há servidor web neste projeto".into(),
+            },
         ];
-        let msg = give_up_message("extensão/biblioteca/CLI (nada para servir como web)", &steps);
+        let msg = give_up_message(
+            "extensão/biblioteca/CLI (nada para servir como web)",
+            &steps,
+        );
         assert!(msg.contains("Tipo de projeto detetado: extensão/biblioteca/CLI"));
         assert!(msg.contains("1. npm run dev — recusado"));
         assert!(msg.contains("2. npm run build — concluído"));
@@ -624,7 +873,10 @@ mod tests {
 
     #[test]
     fn mensagem_de_desistida_sem_passos_assume_o_limite() {
-        let msg = give_up_message("site estático (tem output servível, sem servidor de dev)", &[]);
+        let msg = give_up_message(
+            "site estático (tem output servível, sem servidor de dev)",
+            &[],
+        );
         assert!(msg.contains("nenhum passo foi necessário ou possível"));
         assert!(msg.contains("Tipo de projeto detetado: site estático"));
     }
