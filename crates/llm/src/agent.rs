@@ -146,14 +146,13 @@ pub async fn next_action(
         ));
     }
     if let Some(err) = &step.last_error {
-        user.push_str(&format!(
-            "--- erro de execução ---\n{}\n",
-            tail(err, 40)
-        ));
+        user.push_str(&format!("--- erro de execução ---\n{}\n", tail(err, 40)));
     }
     user.push_str("\nDecide o próximo passo e responde só com o JSON pedido.");
 
-    let completion = provider.complete(CompletionRequest { system, user }).await?;
+    let completion = provider
+        .complete(CompletionRequest { system, user })
+        .await?;
     parse_turn(&completion.text)
 }
 
@@ -186,7 +185,11 @@ fn parse_turn(raw: &str) -> Result<AgentTurn, DomainError> {
         _ => CommandKind::Install,
     };
     let port = v.get("port").and_then(|p| p.as_u64()).map(|p| p as u16);
-    let why = v.get("why").and_then(|w| w.as_str()).unwrap_or("").to_string();
+    let why = v
+        .get("why")
+        .and_then(|w| w.as_str())
+        .unwrap_or("")
+        .to_string();
 
     Ok(AgentTurn {
         action,
@@ -230,7 +233,9 @@ mod tests {
     fn parse_give_up_quando_sem_json() {
         assert!(matches!(parse_turn("nope"), Err(DomainError::Provider(_))));
         assert_eq!(
-            parse_give_up(r#"{"action":"give_up","why":"não dá"}"#).unwrap().action,
+            parse_give_up(r#"{"action":"give_up","why":"não dá"}"#)
+                .unwrap()
+                .action,
             AgentAction::GiveUp
         );
     }

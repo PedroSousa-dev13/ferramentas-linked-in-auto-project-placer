@@ -18,12 +18,7 @@ pub fn package_scripts(root: &Path) -> Vec<(String, String)> {
         .and_then(|s| s.as_object())
         .map(|obj| {
             obj.iter()
-                .map(|(k, v)| {
-                    (
-                        k.clone(),
-                        v.as_str().map(str::to_owned).unwrap_or_default(),
-                    )
-                })
+                .map(|(k, v)| (k.clone(), v.as_str().map(str::to_owned).unwrap_or_default()))
                 .collect()
         })
         .unwrap_or_default()

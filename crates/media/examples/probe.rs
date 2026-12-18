@@ -25,8 +25,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 1. Instalar deps (o que o agente faz quando o node_modules está corrompido).
     let t = std::time::Instant::now();
-    match run_to_completion(&["bun".into(), "install".into(), "--force".into()], &project, 300).await {
-        Ok(out) => println!("[probe] install ok ({}s):\n{}", t.elapsed().as_secs(), tail(&out, 25)),
+    match run_to_completion(
+        &["bun".into(), "install".into(), "--force".into()],
+        &project,
+        300,
+    )
+    .await
+    {
+        Ok(out) => println!(
+            "[probe] install ok ({}s):\n{}",
+            t.elapsed().as_secs(),
+            tail(&out, 25)
+        ),
         Err(e) => println!("[probe] install falhou: {e}"),
     }
 

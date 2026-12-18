@@ -440,7 +440,11 @@ mod tests {
             .await
             .unwrap();
         assert!(!snap.run_hints.iter().any(|h| h == "npm install"));
-        assert!(snap.run_hints.is_empty(), "sem comando real, nenhum hint: {:?}", snap.run_hints);
+        assert!(
+            snap.run_hints.is_empty(),
+            "sem comando real, nenhum hint: {:?}",
+            snap.run_hints
+        );
     }
 
     #[tokio::test]

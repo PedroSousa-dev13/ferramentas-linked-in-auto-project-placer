@@ -227,7 +227,11 @@ mod tests {
     #[test]
     fn le_o_inicio_do_readme() {
         let dir = tempfile::tempdir().unwrap();
-        write(dir.path(), "README.md", "# Extensao\n\nBloqueia sites maliciosos.\n");
+        write(
+            dir.path(),
+            "README.md",
+            "# Extensao\n\nBloqueia sites maliciosos.\n",
+        );
         let facts = inspect(dir.path());
         assert!(facts.readme_head.unwrap().contains("Bloqueia sites"));
     }
