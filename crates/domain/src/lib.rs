@@ -8,8 +8,8 @@ pub mod traits;
 pub mod workflow;
 
 pub use error::DomainError;
-pub use redact::redact_secrets;
 pub use model::*;
+pub use redact::redact_secrets;
 pub use traits::{
     LlmProvider, MediaCapture, ProjectIndexer, PublishRequest, Publisher, SecretStore,
 };

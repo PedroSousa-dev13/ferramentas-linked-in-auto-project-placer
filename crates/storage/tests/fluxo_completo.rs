@@ -109,7 +109,10 @@ async fn fluxo_completo_do_projeto_ao_recibo() {
         updated_at: Utc::now(),
     };
     let draft_id = draft.id;
-    generations.save_with_draft(&generation, &draft).await.unwrap();
+    generations
+        .save_with_draft(&generation, &draft)
+        .await
+        .unwrap();
 
     // 3. Media ligada ao rascunho
     let media = MediaRepo::from_pool(repo.pool());

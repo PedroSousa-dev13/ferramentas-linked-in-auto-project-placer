@@ -63,7 +63,9 @@ mod tests {
     use serde_json::json;
 
     async fn sem_repo_com_audit() -> (crate::SqliteProjectRepo, AuditRepo) {
-        let repo = crate::SqliteProjectRepo::connect("sqlite::memory:").await.unwrap();
+        let repo = crate::SqliteProjectRepo::connect("sqlite::memory:")
+            .await
+            .unwrap();
         let audit = AuditRepo::from_pool(repo.pool());
         (repo, audit)
     }
@@ -76,7 +78,10 @@ mod tests {
             .await
             .unwrap();
         audit
-            .record("publication_confirmed", &json!({"draft_id": "bbb", "mode": "api"}))
+            .record(
+                "publication_confirmed",
+                &json!({"draft_id": "bbb", "mode": "api"}),
+            )
             .await
             .unwrap();
 

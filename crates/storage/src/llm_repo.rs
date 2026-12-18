@@ -471,9 +471,7 @@ mod tests {
         assert!(!profiles.delete(&id).await.unwrap());
     }
 
-    async fn semeia_snapshot_e_perfil(
-        repo: &SqliteProjectRepo,
-    ) -> (Snapshot, LlmProfile) {
+    async fn semeia_snapshot_e_perfil(repo: &SqliteProjectRepo) -> (Snapshot, LlmProfile) {
         let project = Project {
             id: new_id(),
             path: "C:/proj/app".into(),
@@ -562,7 +560,10 @@ mod tests {
         let generation = geracao_para(&snapshot, &profile);
         let draft = rascunho(generation.id);
         let draft_id = draft.id;
-        generations.save_with_draft(&generation, &draft).await.unwrap();
+        generations
+            .save_with_draft(&generation, &draft)
+            .await
+            .unwrap();
 
         let mut edited = generations.get_draft(&draft_id).await.unwrap().unwrap();
         edited.post.hook = "Novo gancho".into();
@@ -592,7 +593,10 @@ mod tests {
         let generations = GenerationRepo::from_pool(repo.pool());
         let generation = geracao_para(&snapshot, &profile);
         let draft = rascunho(generation.id);
-        generations.save_with_draft(&generation, &draft).await.unwrap();
+        generations
+            .save_with_draft(&generation, &draft)
+            .await
+            .unwrap();
         assert!(profiles.has_generations(&profile.id).await.unwrap());
     }
 
@@ -606,7 +610,10 @@ mod tests {
             let mut generation = geracao_para(&snapshot, &profile);
             generation.created_at = Utc::now() + chrono::Duration::seconds(offset);
             let draft = rascunho(generation.id);
-            generations.save_with_draft(&generation, &draft).await.unwrap();
+            generations
+                .save_with_draft(&generation, &draft)
+                .await
+                .unwrap();
         }
         let list = generations.list_for_snapshot(&snapshot.id).await.unwrap();
         assert_eq!(list.len(), 3);
