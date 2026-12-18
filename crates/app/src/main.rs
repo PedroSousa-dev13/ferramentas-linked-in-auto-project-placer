@@ -29,6 +29,8 @@ use storage::{
 use tauri::{Manager, State};
 use uuid::Uuid;
 
+mod agent;
+
 struct AppState {
     repo: SqliteProjectRepo,
     snapshots: SqliteSnapshotRepo,
@@ -794,9 +796,10 @@ async fn stop_capture(state: State<'_, AppState>) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Piloto automático completo: a LLM conduz o projeto até servir (instalar deps,
-/// escolher o comando/porta), tira os prints das páginas detectadas e guarda-os.
-/// Limite de segurança: 8 passos. Devolve os assets guardados.
+/// Piloto automático completo (ADR-018/020): a LLM conduz o projeto até servir
+/// e, antes de qualquer desistência, a app tenta vias deterministas (servir o
+/// output estático, construindo-o se preciso) — ver `agent::run_capture_agent`.
+/// Devolve os assets guardados.
 #[tauri::command]
 async fn capture_with_agent(
     app: tauri::AppHandle,
@@ -804,11 +807,6 @@ async fn capture_with_agent(
     profile_id: String,
     state: State<'_, AppState>,
 ) -> Result<Vec<MediaAsset>, String> {
-    use tauri::Emitter;
-    /// Notifica a UI do progresso do agente (barra + lista de passos).
-    fn emit_step(app: &tauri::AppHandle, payload: serde_json::Value) {
-        let _ = app.emit("agent:step", payload);
-    }
     ensure_ready(&state).await?;
     let snapshot_id = Uuid::parse_str(&snapshot_id).map_err(|e| e.to_string())?;
     let profile_id = Uuid::parse_str(&profile_id).map_err(|e| e.to_string())?;
@@ -835,16 +833,6 @@ async fn capture_with_agent(
         .ok_or_else(|| "Chrome ou Edge não encontrado no sistema".to_string())?
         .to_string_lossy()
         .into_owned();
-
-    let routes = git_index::detect_routes(Path::new(&project.path));
-    // Scripts reais e gestor de pacotes, lidos de disco (o snapshot pode estar velho).
-    let script_pairs = git_index::package_scripts(Path::new(&project.path));
-    let script_names: Vec<String> = script_pairs.iter().map(|(n, _)| n.clone()).collect();
-    let scripts: Vec<String> = script_pairs
-        .into_iter()
-        .map(|(name, cmd)| format!("{name}: {cmd}"))
-        .collect();
-    let package_manager = git_index::package_manager(Path::new(&project.path)).to_owned();
     let key = state
         .secrets
         .get(&profile.key_alias)
@@ -852,280 +840,16 @@ async fn capture_with_agent(
         .map_err(|e| e.to_string())?;
     let provider = provider_for(&profile, key);
 
-    let mut last_command: Option<String> = None;
-    let mut last_output: Option<String> = None;
-    let mut last_error: Option<String> = None;
-    let mut base_url: Option<String> = None;
-    let mut server: Option<media::DevServer> = None;
-    // Trava de segurança global: o agente nunca passa de ~10 minutos no total.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
-
-    for attempt in 1..=8u32 {
-        if std::time::Instant::now() > deadline {
-            last_error = Some("tempo limite do agente (10 min) atingido".into());
-            break;
-        }
-        let turn = llm::next_action(
-            provider.as_ref(),
-            &llm::AgentStep {
-                project_name: &project.display_name,
-                project_path: &project.path,
-                stack: &snapshot.stack,
-                run_hints: &snapshot.run_hints,
-                scripts: &scripts,
-                package_manager: &package_manager,
-                routes: &routes,
-                attempt,
-                last_command: last_command.as_deref(),
-                last_output: last_output.as_deref(),
-                last_error: last_error.as_deref(),
-            },
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-
-        // Validação determinista: a LLM já escolheu `npm run preview` num projeto
-        // sem esse script, e o gestor morreu com "Missing script" enquanto a app
-        // esperava 60 s por uma porta. Se o comando corre um script que não
-        // existe, falha já — e o erro volta à LLM para escolher outro.
-        if let Some(script) = script_name_of(&turn.command)
-            && !script_names.iter().any(|n| n == script)
-        {
-            let msg = format!(
-                "o script \"{script}\" não existe neste projeto (disponíveis: {})",
-                script_names.join(", ")
-            );
-            last_error = Some(msg.clone());
-            last_command = Some(turn.command.join(" "));
-            emit_step(
-                &app,
-                serde_json::json!({
-                    "attempt": attempt,
-                    "total": 8,
-                    "command": turn.command.join(" "),
-                    "kind": match turn.kind {
-                        llm::CommandKind::Install => "install",
-                        llm::CommandKind::Server => "server",
-                    },
-                    "why": turn.why,
-                    "status": "failed",
-                    "detail": msg,
-                }),
-            );
-            continue;
-        }
-
-        // A UI mostra cada passo assim que a LLM o decide.
-        emit_step(
-            &app,
-            serde_json::json!({
-                "attempt": attempt,
-                "total": 8,
-                "command": turn.command.join(" "),
-                "kind": match turn.kind {
-                    llm::CommandKind::Install => "install",
-                    llm::CommandKind::Server => "server",
-                },
-                "why": turn.why,
-                "status": "running",
-            }),
-        );
-
-        match turn.action {
-            llm::AgentAction::Run => {
-                last_error = None;
-                last_command = Some(turn.command.join(" "));
-                let mut step_ok = true;
-                let mut detail = String::new();
-                match turn.kind {
-                    llm::CommandKind::Install => {
-                        match media::run_to_completion(&turn.command, &project.path, 300).await {
-                            Ok(out) => {
-                                last_output = Some(out);
-                                detail = "concluído".into();
-                            }
-                            Err(e) => {
-                                last_error = Some(e.to_string());
-                                detail = e.to_string();
-                                step_ok = false;
-                            }
-                        }
-                    }
-                    llm::CommandKind::Server => {
-                        match media::prepare_server(
-                            &turn.command,
-                            &project.path,
-                            &state.data_dir,
-                            60,
-                        )
-                        .await
-                        {
-                            Ok((srv, url)) => {
-                                server = Some(srv);
-                                base_url = Some(url.clone());
-                                detail = format!("a servir em {url}");
-                            }
-                            Err(e) => {
-                                last_error = Some(e.to_string());
-                                last_output = None;
-                                detail = e.to_string();
-                                step_ok = false;
-                            }
-                        }
-                    }
-                }
-                emit_step(
-                    &app,
-                    serde_json::json!({
-                        "attempt": attempt,
-                        "total": 8,
-                        "command": turn.command.join(" "),
-                        "kind": match turn.kind {
-                            llm::CommandKind::Install => "install",
-                            llm::CommandKind::Server => "server",
-                        },
-                        "why": turn.why,
-                        "status": if step_ok { "ok" } else { "failed" },
-                        "detail": tail_lines(&detail, 3),
-                    }),
-                );
-                if base_url.is_some() {
-                    break;
-                }
-            }
-            llm::AgentAction::Capture => {
-                // Só capturamos se o servidor estiver mesmo a correr; a porta
-                // indicada pela LLM é apenas um refinamento do URL já detetado.
-                if server.is_some() {
-                    if let Some(port) = turn.port {
-                        base_url = Some(format!("http://localhost:{port}"));
-                    }
-                    break;
-                }
-                last_error =
-                    Some("agente pediu captura sem servidor pronto — inicia o servidor primeiro".into());
-            }
-            llm::AgentAction::GiveUp => {
-                let msg = format!("agente desistiu: {}", turn.why);
-                let _ = app.emit("agent:failed", serde_json::json!({ "message": msg }));
-                return Err(msg);
-            }
-        }
-    }
-
-    let url = match base_url {
-        Some(u) => u,
-        None => {
-            if let Some(s) = server {
-                s.stop().await.map_err(|e| e.to_string())?;
-            }
-            let mut msg = "o agente não conseguiu pôr o projeto a servir".to_string();
-            if let Some(e) = last_error {
-                msg.push_str(&format!(": {e}"));
-            }
-            let _ = app.emit("agent:failed", serde_json::json!({ "message": msg }));
-            return Err(msg);
-        }
-    };
-
-    let _ = app.emit(
-        "agent:capturing",
-        serde_json::json!({ "url": url, "pages": routes.len() }),
-    );
-
-    let images = match media::screenshot_pages(
+    agent::run_capture_agent(
+        &app,
+        &project,
+        &snapshot,
+        provider.as_ref(),
+        &state.media,
         &browser,
         &state.data_dir,
-        &url,
-        &routes,
-        &[Viewport::Desktop],
-        60,
     )
     .await
-    {
-        Ok(images) => images,
-        Err(e) => {
-            if let Some(s) = server {
-                s.stop().await.map_err(|e| e.to_string())?;
-            }
-            let msg = e.to_string();
-            let _ = app.emit("agent:failed", serde_json::json!({ "message": msg }));
-            return Err(msg);
-        }
-    };
-
-    // Deixa o servidor do projeto a correr até termos as imagens guardadas.
-    let mut assets = Vec::new();
-    for image in &images {
-        assets.push(
-            state
-                .media
-                .save(&snapshot_id, image, MediaKind::Screenshot)
-                .await
-                .map_err(|e| e.to_string())?,
-        );
-    }
-    if let Some(s) = server {
-        s.stop().await.map_err(|e| e.to_string())?;
-    }
-
-    let _ = app.emit(
-        "agent:done",
-        serde_json::json!({ "images": assets.len() }),
-    );
-
-    Ok(assets)
-}
-
-/// Últimas `lines` linhas de um texto, para os detalhes de um passo na UI.
-fn tail_lines(text: &str, lines: usize) -> String {
-    let all: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-    let start = all.len().saturating_sub(lines);
-    all[start..].join(" · ")
-}
-
-/// Nome do script de um comando `<gestor> run <script>` (npm/bun/pnpm/yarn),
-/// se for esse o formato. Devolve `None` para `npx vite`, `bun install`, etc.
-fn script_name_of(command: &[String]) -> Option<&str> {
-    let prog = command.first()?.as_str();
-    let is_manager = matches!(
-        prog.rsplit(['/', '\\']).next().unwrap_or(prog).trim_end_matches(".cmd"),
-        "npm" | "bun" | "pnpm" | "yarn"
-    );
-    if is_manager && command.get(1).map(|s| s.as_str()) == Some("run") {
-        return command.get(2).map(|s| s.as_str());
-    }
-    None
-}
-
-#[cfg(test)]
-mod agent_tests {
-    use super::script_name_of;
-
-    fn cmd(parts: &[&str]) -> Vec<String> {
-        parts.iter().map(|s| s.to_string()).collect()
-    }
-
-    #[test]
-    fn reconhece_script_de_npm_run() {
-        assert_eq!(script_name_of(&cmd(&["npm", "run", "dev"])), Some("dev"));
-        assert_eq!(
-            script_name_of(&cmd(&["bun", "run", "dev", "--host"])),
-            Some("dev")
-        );
-        assert_eq!(
-            script_name_of(&cmd(&["C:\\npm.cmd", "run", "build"])),
-            Some("build")
-        );
-    }
-
-    #[test]
-    fn ignora_comandos_sem_script() {
-        assert_eq!(script_name_of(&cmd(&["bun", "install"])), None);
-        assert_eq!(script_name_of(&cmd(&["npx", "vite"])), None);
-        assert_eq!(script_name_of(&cmd(&["cargo", "run"])), None);
-        assert_eq!(script_name_of(&[]), None);
-    }
 }
 
 #[tauri::command]

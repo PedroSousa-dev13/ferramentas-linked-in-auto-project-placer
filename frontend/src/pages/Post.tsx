@@ -155,6 +155,7 @@ export function Post({ projectId }: { projectId: string }) {
   // Progresso do agente de captura: passos decididos pela IA, em tempo real.
   interface AgentStepInfo {
     attempt: number;
+    total: number;
     command: string;
     kind: string;
     why: string;
@@ -260,6 +261,7 @@ export function Post({ projectId }: { projectId: string }) {
           const next = [...prev];
           const info: AgentStepInfo = {
             attempt: e.payload.attempt,
+            total: e.payload.total ?? 8,
             command: e.payload.command,
             kind: e.payload.kind,
             why: e.payload.why,
@@ -692,7 +694,7 @@ export function Post({ projectId }: { projectId: string }) {
               <div className="mb-3 rounded-[var(--radius-sm)] border-2 border-[var(--color-line)] bg-white p-3">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <span className="condensed text-[14px]">
-                    Passo {agentSteps[agentSteps.length - 1].attempt} de 8
+                    Passo {agentSteps[agentSteps.length - 1].attempt} de {agentSteps[agentSteps.length - 1].total}
                   </span>
                   <span className="font-mono text-[12px] text-muted">
                     {Math.floor(agentElapsed / 60)}:{String(agentElapsed % 60).padStart(2, "0")}
@@ -700,11 +702,11 @@ export function Post({ projectId }: { projectId: string }) {
                 </div>
                 <Progress
                   value={agentSteps[agentSteps.length - 1].attempt}
-                  max={8}
+                  max={agentSteps[agentSteps.length - 1].total}
                   label="Progresso do agente de captura"
                   tone={agentPhase === "Concluído" ? "pickle" : "ketchup"}
                 />
-                <p className="mt-2 text-[13px] font-semibold text-muted">{agentPhase}</p>
+                <p className="mt-2 whitespace-pre-line text-[13px] font-semibold text-muted">{agentPhase}</p>
                 <ol className="mt-2 flex flex-col gap-1">
                   {agentSteps.map((s, i) => (
                     <li key={`${s.attempt}-${i}`} className="flex items-start gap-2 text-[12px]">
@@ -717,7 +719,13 @@ export function Post({ projectId }: { projectId: string }) {
                       )}
                       <span className="font-mono">
                         {s.command}
-                        {s.kind === "install" ? " (instalar)" : " (servir)"}
+                        {s.kind === "install"
+                          ? " (instalar)"
+                          : s.kind === "static"
+                            ? " (servir estático)"
+                            : s.kind === "give_up"
+                              ? " (desistência)"
+                              : " (servir)"}
                       </span>
                       {s.why && <span className="text-muted">— {s.why}</span>}
                       {s.detail && s.status !== "running" && (
