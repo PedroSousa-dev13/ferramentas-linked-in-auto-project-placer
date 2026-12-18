@@ -3,10 +3,12 @@
 
 pub mod error;
 pub mod model;
+pub mod redact;
 pub mod traits;
 pub mod workflow;
 
 pub use error::DomainError;
+pub use redact::redact_secrets;
 pub use model::*;
 pub use traits::{
     LlmProvider, MediaCapture, ProjectIndexer, PublishRequest, Publisher, SecretStore,
