@@ -1,0 +1,7 @@
+/target/
+/frontend/node_modules/
+/frontend/dist/
+/crates/app/gen/
+/.workbuddy-ai/
+/.DS_Store
+*.log

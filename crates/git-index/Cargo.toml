@@ -1,0 +1,22 @@
+[package]
+name = "git-index"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+domain.workspace = true
+async-trait.workspace = true
+ignore.workspace = true
+git2.workspace = true
+sha2.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+tempfile.workspace = true

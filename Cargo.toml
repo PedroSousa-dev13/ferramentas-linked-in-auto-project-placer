@@ -1,0 +1,48 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/domain",
+    "crates/config",
+    "crates/storage",
+    "crates/git-index",
+    "crates/llm",
+    "crates/media",
+    "crates/publish",
+    "crates/app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["Pedro Sousa"]
+
+[workspace.dependencies]
+domain = { path = "crates/domain" }
+config = { path = "crates/config" }
+storage = { path = "crates/storage" }
+git-index = { path = "crates/git-index" }
+llm = { path = "crates/llm" }
+media = { path = "crates/media" }
+publish = { path = "crates/publish" }
+
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+toml = "0.9"
+async-trait = "0.1"
+ignore = "0.4"
+git2 = "0.20"
+sha2 = "0.11"
+regex = "1"
+tempfile = "3"
+reqwest = { version = "0.12", features = ["json"] }
+image = "0.25"
+base64 = "0.22"
+url = "2"
+wiremock = "0.6"
+sqlx = { version = "0.9", features = ["runtime-tokio", "sqlite", "chrono", "uuid"] }
+keyring = "4"
