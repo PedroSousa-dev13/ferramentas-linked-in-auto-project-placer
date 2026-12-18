@@ -471,6 +471,149 @@ mod tests {
         assert!(!profiles.delete(&id).await.unwrap());
     }
 
+    async fn semeia_snapshot_e_perfil(
+        repo: &SqliteProjectRepo,
+    ) -> (Snapshot, LlmProfile) {
+        let project = Project {
+            id: new_id(),
+            path: "C:/proj/app".into(),
+            display_name: "App".into(),
+            repo_ref: RepoReference::Local,
+            created_at: Utc::now(),
+            last_indexed_at: None,
+            snapshot_hash: None,
+        };
+        repo.upsert(&project).await.unwrap();
+        let snapshot = Snapshot {
+            id: new_id(),
+            project_id: project.id,
+            hash: "abc".into(),
+            created_at: Utc::now(),
+            stack: vec![],
+            run_hints: vec![],
+            commits_json: String::new(),
+            files: vec![],
+        };
+        crate::SqliteSnapshotRepo::from_pool(repo.pool())
+            .save(&snapshot)
+            .await
+            .unwrap();
+        let profile = LlmProfile {
+            id: new_id(),
+            name: "p".into(),
+            provider_kind: ProviderKind::Gemini,
+            base_url: None,
+            model: "m".into(),
+            key_alias: "a".into(),
+            max_tokens: 1024,
+            temperature: 0.4,
+            pricing_json: "{}".into(),
+        };
+        LlmProfileRepo::from_pool(repo.pool())
+            .upsert(&profile)
+            .await
+            .unwrap();
+        (snapshot, profile)
+    }
+
+    fn geracao_para(snapshot: &Snapshot, profile: &LlmProfile) -> Generation {
+        Generation {
+            id: new_id(),
+            snapshot_id: snapshot.id,
+            profile_id: profile.id,
+            prompt_name: "linkedin-post-v2".into(),
+            prompt_version: 2,
+            voice: "técnico".into(),
+            language: "pt-pt".into(),
+            status: "ok".into(),
+            request_json: "{}".into(),
+            response_json: Some("{}".into()),
+            usage: Usage {
+                input_tokens: 10,
+                output_tokens: 20,
+            },
+            cost_estimate: Some(0.001),
+            error_json: None,
+            created_at: Utc::now(),
+        }
+    }
+
+    fn rascunho(generation_id: uuid::Uuid) -> Draft {
+        Draft {
+            id: new_id(),
+            generation_id,
+            post: PostDraft {
+                hook: "Gancho".into(),
+                body: "Corpo".into(),
+                hashtags: vec!["#rust".into()],
+                warnings: vec![],
+            },
+            status: DraftState::EmRevisao,
+            updated_at: Utc::now(),
+        }
+    }
+
+    #[tokio::test]
+    async fn rascunho_atualiza_e_estado_persiste() {
+        let repo = SqliteProjectRepo::connect("sqlite::memory:").await.unwrap();
+        let (snapshot, profile) = semeia_snapshot_e_perfil(&repo).await;
+        let generations = GenerationRepo::from_pool(repo.pool());
+
+        let generation = geracao_para(&snapshot, &profile);
+        let draft = rascunho(generation.id);
+        let draft_id = draft.id;
+        generations.save_with_draft(&generation, &draft).await.unwrap();
+
+        let mut edited = generations.get_draft(&draft_id).await.unwrap().unwrap();
+        edited.post.hook = "Novo gancho".into();
+        edited.status = DraftState::Aprovado;
+        edited.updated_at = Utc::now();
+        generations.update_draft(&edited).await.unwrap();
+
+        let loaded = generations.get_draft(&draft_id).await.unwrap().unwrap();
+        assert_eq!(loaded.post.hook, "Novo gancho");
+        assert_eq!(loaded.status, DraftState::Aprovado);
+
+        let latest = generations
+            .latest_draft_for_snapshot(&snapshot.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(latest.id, draft_id);
+    }
+
+    #[tokio::test]
+    async fn has_generations_deteteta_geracoes_associadas() {
+        let repo = SqliteProjectRepo::connect("sqlite::memory:").await.unwrap();
+        let (snapshot, profile) = semeia_snapshot_e_perfil(&repo).await;
+        let profiles = LlmProfileRepo::from_pool(repo.pool());
+        assert!(!profiles.has_generations(&profile.id).await.unwrap());
+
+        let generations = GenerationRepo::from_pool(repo.pool());
+        let generation = geracao_para(&snapshot, &profile);
+        let draft = rascunho(generation.id);
+        generations.save_with_draft(&generation, &draft).await.unwrap();
+        assert!(profiles.has_generations(&profile.id).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn list_for_snapshot_devolve_mais_recente_primeiro() {
+        let repo = SqliteProjectRepo::connect("sqlite::memory:").await.unwrap();
+        let (snapshot, profile) = semeia_snapshot_e_perfil(&repo).await;
+        let generations = GenerationRepo::from_pool(repo.pool());
+
+        for offset in [0i64, 10, 5] {
+            let mut generation = geracao_para(&snapshot, &profile);
+            generation.created_at = Utc::now() + chrono::Duration::seconds(offset);
+            let draft = rascunho(generation.id);
+            generations.save_with_draft(&generation, &draft).await.unwrap();
+        }
+        let list = generations.list_for_snapshot(&snapshot.id).await.unwrap();
+        assert_eq!(list.len(), 3);
+        assert!(list[0].created_at >= list[1].created_at);
+        assert!(list[1].created_at >= list[2].created_at);
+    }
+
     #[tokio::test]
     async fn geracao_e_rascunho_sao_atomicos() {
         let repo = SqliteProjectRepo::connect("sqlite::memory:").await.unwrap();
