@@ -279,6 +279,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn path_desconhecido_em_set_included_da_erro() {
+        let repo = SqliteProjectRepo::connect("sqlite::memory:").await.unwrap();
+        let snapshots = SqliteSnapshotRepo::from_pool(repo.pool());
+        let snap = snapshot(new_id());
+        seed_project(&repo, snap.project_id).await;
+        snapshots.save(&snap).await.unwrap();
+
+        let err = snapshots
+            .set_included(&snap.id, "nao-existe.rs", true)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, DomainError::Storage(_)));
+    }
+
+    #[tokio::test]
+    async fn lista_snapshots_do_mais_recente_para_o_mais_antigo() {
+        let repo = SqliteProjectRepo::connect("sqlite::memory:").await.unwrap();
+        let snapshots = SqliteSnapshotRepo::from_pool(repo.pool());
+        let project_id = new_id();
+        seed_project(&repo, project_id).await;
+
+        for (i, hash) in ["aaa", "bbb", "ccc"].iter().enumerate() {
+            let mut snap = snapshot(project_id);
+            snap.hash = (*hash).to_string();
+            snap.created_at = Utc::now() + chrono::Duration::seconds(i as i64);
+            snapshots.save(&snap).await.unwrap();
+        }
+
+        let list = snapshots.list_for_project(&project_id).await.unwrap();
+        let hashes: Vec<&str> = list.iter().map(|s| s.hash.as_str()).collect();
+        assert_eq!(hashes, ["ccc", "bbb", "aaa"]);
+    }
+
+    #[tokio::test]
     async fn nao_permite_incluir_ficheiro_bloqueado() {
         let repo = SqliteProjectRepo::connect("sqlite::memory:").await.unwrap();
         let snapshots = SqliteSnapshotRepo::from_pool(repo.pool());

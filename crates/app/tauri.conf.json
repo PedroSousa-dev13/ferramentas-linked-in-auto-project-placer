@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "com.pedrosousa.ferramentas-linkedin",
   "build": {
-    "beforeDevCommand": "npm --prefix C:/Users/pedri/Documents/GitHub/ferramentas-linked-in-auto-project-placer/frontend run dev",
+    "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:5173",
-    "beforeBuildCommand": "npm --prefix C:/Users/pedri/Documents/GitHub/ferramentas-linked-in-auto-project-placer/frontend run build",
+    "beforeBuildCommand": "npm run build",
     "frontendDist": "../../frontend/dist"
   },
   "app": {
@@ -21,15 +21,34 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'",
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPDATA/**", "$LOCALAPPDATA/**"]
+        "scope": [
+          "$APPDATA/**",
+          "$LOCALAPPDATA/**"
+        ]
       }
     }
   },
   "bundle": {
     "active": true,
-    "targets": "msi"
+    "icon": [
+      "icons/icon.ico"
+    ],
+    "targets": [
+      "msi",
+      "nsis"
+    ],
+    "publisher": "Pedro Sousa",
+    "copyright": "Copyright © 2026 Pedro Sousa",
+    "category": "DeveloperTool",
+    "shortDescription": "Transforma um repositório Git num post do LinkedIn",
+    "longDescription": "Ferramentas LinkedIn indexa um repositório local, gera uma descrição com um LLM (BYOK), captura imagens da aplicação a correr e prepara o post do LinkedIn para revisão e publicação. Nada é publicado sem confirmação explícita.",
+    "windows": {
+      "wix": {
+        "upgradeCode": "2CE153F2-EE90-40E5-8279-CCAFA6A7714B"
+      }
+    }
   }
 }

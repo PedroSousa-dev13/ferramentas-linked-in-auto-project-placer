@@ -286,6 +286,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn listagem_respeita_order_index() {
+        let (repo, snapshot_id) = seed().await;
+        let media = MediaRepo::from_pool(repo.pool());
+        for name in ["c", "a", "b"] {
+            media
+                .save(&snapshot_id, &image(name), MediaKind::Upload)
+                .await
+                .unwrap();
+        }
+        let list = media.list_for_snapshot(&snapshot_id).await.unwrap();
+        let orders: Vec<u32> = list.iter().map(|m| m.order_index).collect();
+        assert_eq!(orders, vec![0, 1, 2]);
+    }
+
+    #[tokio::test]
     async fn aprovar_e_legendar_persistem() {
         let (repo, snapshot_id) = seed().await;
         let media = MediaRepo::from_pool(repo.pool());

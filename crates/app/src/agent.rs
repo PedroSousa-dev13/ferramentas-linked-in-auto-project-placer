@@ -152,6 +152,10 @@ pub async fn run_capture_agent(
                   why: String,
                   status: &str,
                   detail: String| {
+        // Nunca gravar segredos em disco nem emitir para a UI (T10).
+        let command = domain::redact_secrets(&command);
+        let why = domain::redact_secrets(&why);
+        let detail = domain::redact_secrets(&detail);
         if let Some(log) = &log {
             log.record(&AgentLogEntry {
                 attempt,
