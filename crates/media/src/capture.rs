@@ -52,7 +52,7 @@ pub async fn prepare_server(
             c.rsplit(':')
                 .next()
                 .and_then(|p| p.parse::<u16>().ok())
-                .map_or(true, |port| !pre.contains(&port))
+                .is_none_or(|port| !pre.contains(&port))
         })
         .collect();
 
@@ -293,7 +293,7 @@ impl MediaCapture for ScreenshotCapture {
                         c.rsplit(':')
                             .next()
                             .and_then(|p| p.parse::<u16>().ok())
-                            .map_or(true, |port| !pre.contains(&port))
+                            .is_none_or(|port| !pre.contains(&port))
                     })
                     .collect();
                 match discover_url(&candidates, request.timeout_secs).await {

@@ -210,13 +210,13 @@ pub fn listening_ports() -> std::collections::BTreeSet<u16> {
     if let Ok(out) = hidden_std(std::process::Command::new("netstat").arg("-ano")).output() {
         for line in String::from_utf8_lossy(&out.stdout).lines() {
             let cols: Vec<&str> = line.split_whitespace().collect();
-            if cols.len() >= 4 && (cols[0] == "TCP" || cols[0] == "TCP6") {
-                if let Some(addr) = cols.get(1)
-                    && let Some(port) = addr.rsplit(':').next()
-                    && let Ok(p) = port.parse::<u16>()
-                {
-                    set.insert(p);
-                }
+            if cols.len() >= 4
+                && (cols[0] == "TCP" || cols[0] == "TCP6")
+                && let Some(addr) = cols.get(1)
+                && let Some(port) = addr.rsplit(':').next()
+                && let Ok(p) = port.parse::<u16>()
+            {
+                set.insert(p);
             }
         }
     }
@@ -231,13 +231,13 @@ pub fn listener_pid(port: u16) -> Option<u32> {
     let needle = format!(":{port}");
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         let cols: Vec<&str> = line.split_whitespace().collect();
-        if cols.len() >= 4 && (cols[0] == "TCP" || cols[0] == "TCP6") {
-            if let Some(addr) = cols.get(1)
-                && addr.ends_with(&needle)
-                && let Ok(pid) = cols[3].parse::<u32>()
-            {
-                return Some(pid);
-            }
+        if cols.len() >= 4
+            && (cols[0] == "TCP" || cols[0] == "TCP6")
+            && let Some(addr) = cols.get(1)
+            && addr.ends_with(&needle)
+            && let Ok(pid) = cols[3].parse::<u32>()
+        {
+            return Some(pid);
         }
     }
     None
