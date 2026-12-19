@@ -5,3 +5,7 @@
 /.workbuddy-ai/
 /.DS_Store
 *.log
+
+# agent scratch (local state; templates stay tracked)
+.agent/PLAN.md
+.agent/STATE.md
