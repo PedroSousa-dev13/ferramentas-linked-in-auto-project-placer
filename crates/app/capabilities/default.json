@@ -1,7 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capacidades mínimas: sem shell, sem fs arbitrário.",
+  "description": "Capacidades mínimas: sem shell, sem fs arbitrário. Diálogo apenas de abertura de ficheiros; opener apenas para URLs http(s)/mailto/tel.",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:default", "opener:default"]
+  "permissions": [
+    "core:default",
+    "dialog:allow-open",
+    "opener:allow-open-url",
+    "opener:allow-default-urls"
+  ]
 }

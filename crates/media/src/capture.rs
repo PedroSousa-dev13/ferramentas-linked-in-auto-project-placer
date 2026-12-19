@@ -162,8 +162,13 @@ pub async fn run_to_completion(
     if !output.stderr.is_empty() {
         text.push_str(&String::from_utf8_lossy(&output.stderr));
     }
+    text = domain::redact_secrets(&text);
     if text.len() > 8000 {
-        text.truncate(8000);
+        let mut end = 8000;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
         text.push_str("\n[output truncado]");
     }
     Ok(text)

@@ -23,8 +23,8 @@ use publish::{
     exchange_code, fetch_profile, random_token,
 };
 use storage::{
-    AccountRepo, GenerationRepo, KeyringSecretStore, LlmProfileRepo, MediaRepo, PublishRepo,
-    SqliteProjectRepo, SqliteSnapshotRepo,
+    AccountRepo, AuditRepo, GenerationRepo, KeyringSecretStore, LlmProfileRepo, MediaRepo,
+    PublishRepo, SqliteProjectRepo, SqliteSnapshotRepo,
 };
 use tauri::{Manager, State};
 use uuid::Uuid;
@@ -39,6 +39,7 @@ struct AppState {
     media: MediaRepo,
     accounts: AccountRepo,
     jobs: PublishRepo,
+    audit: AuditRepo,
     capture: ScreenshotCapture,
     secrets: KeyringSecretStore,
     settings: Mutex<Settings>,
@@ -457,6 +458,19 @@ async fn generate_draft(
         .attach_draft(&snapshot_id, &draft.id)
         .await
         .map_err(|e| e.to_string())?;
+    // Registo de auditoria do envio ao LLM (gate G1 / risco R4); best-effort.
+    let _ = state
+        .audit
+        .record(
+            "llm_request_sent",
+            &serde_json::json!({
+                "snapshot_id": snapshot_id.to_string(),
+                "profile_id": profile_id.to_string(),
+                "model": profile.model,
+                "files": confirmed.files.len(),
+            }),
+        )
+        .await;
     Ok(draft)
 }
 
@@ -1081,6 +1095,19 @@ async fn publish_draft(
         created_at: Utc::now(),
     };
     state.jobs.create(&job).await.map_err(|e| e.to_string())?;
+    // Consentimento de publicação registado (gates G4/G5, risco T9); best-effort.
+    let _ = state
+        .audit
+        .record(
+            "publication_confirmed",
+            &serde_json::json!({
+                "draft_id": draft_id.to_string(),
+                "mode": format!("{:?}", publish_mode).to_lowercase(),
+                "visibility": format!("{:?}", vis).to_lowercase(),
+                "browser_consent": browser_consent,
+            }),
+        )
+        .await;
 
     if publish_mode == PublishMode::Browser || publish_mode == PublishMode::DryRun {
         job.status = PublishState::Pending;
@@ -1140,6 +1167,13 @@ async fn mark_manual_published(
     if job.mode != PublishMode::Browser {
         return Err("este job não é manual".into());
     }
+    let _ = state
+        .audit
+        .record(
+            "manual_publish_registered",
+            &serde_json::json!({ "job_id": job_id }),
+        )
+        .await;
     job.status = PublishState::Succeeded;
     job.receipt = Some(domain::PublishReceipt {
         id: "manual".to_owned(),
@@ -1187,7 +1221,8 @@ fn main() {
                 generations: GenerationRepo::from_pool(pool.clone()),
                 media: MediaRepo::from_pool(pool.clone()),
                 accounts: AccountRepo::from_pool(pool.clone()),
-                jobs: PublishRepo::from_pool(pool),
+                jobs: PublishRepo::from_pool(pool.clone()),
+                audit: AuditRepo::from_pool(pool),
                 capture: ScreenshotCapture::new(dir.clone()),
                 repo,
                 secrets: KeyringSecretStore,
@@ -1220,7 +1255,6 @@ fn main() {
             update_media,
             delete_media,
             stop_capture,
-            save_llm_profile,
             update_llm_profile,
             delete_llm_profile,
             save_linkedin_app,
